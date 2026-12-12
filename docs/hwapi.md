@@ -199,6 +199,17 @@ game turns about 0.256 degrees per step. With `Invert Mouse=1`, +lY looks down. 
 in game mode 2 like gameplay; mode 3 is the in-mission Esc menu. Gamepad play (`gamepad.cpp`) adds
 its keys to the hooked `GetAsyncKeyState` and its movement and buttons to the mouse state.
 
+## Controllers (aim assist)
+
+Every scripted object is a controller in a tree: list heads at `0x4e2e58 + n * 0x68`
+(`Controller_Register`), head 10 holds all of them; a node is `[parent, first child, next
+sibling]` and the controller itself. Controller `+0x0c` id, `+0x30` instance (position at `+0x60`),
+`+0x48` flags (1 destroyed; 2 and 4 hidden / not solid: wrecks, inactive objects, helpers),
+`+0x4c` script template whose name is the script DLL's (`zplayer`, `zhyena`, `ztraffic`...).
+`GetBoundingBox` (`0x4062a0`) gives a controller's box; `FUN_00423bd0(from, to)` is the game's
+line-of-sight test (`CastRay` with flags 0x1103), true when nothing is in between. The crosshair is
+at the view centre. `zshrieker` is the message drone that flies next to the Slave, not an enemy.
+
 ## Cameras (photo mode)
 
 `GetCamera` (exported, `0x40cac0`) returns `0x4e28c0 + index * 0x5c`: five cameras of 23 floats,

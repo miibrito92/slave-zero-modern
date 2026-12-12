@@ -27,7 +27,8 @@ flags=(-O2 -std=c++17 -fno-exceptions -fno-rtti -Wall -Wextra -Wno-unused-parame
 "$cxx" "${flags[@]}" -c "$here/src/crash.cpp" -o "$obj/crash.o"
 "$cxx" "${flags[@]}" -I"$here/launcher/third_party/stb" -Wno-unused-function -c "$here/src/photo.cpp" -o "$obj/photo.o"
 "$cxx" "${flags[@]}" -c "$here/src/gamepad.cpp" -o "$obj/gamepad.o"
-"$cxx" -shared -static -o "$here/build/szmodern.dll" "$obj/szmodern.o" "$obj/overlay.o" "$obj/crash.o" "$obj/photo.o" "$obj/gamepad.o" \
+"$cxx" "${flags[@]}" -c "$here/src/aim.cpp" -o "$obj/aim.o"
+"$cxx" -shared -static -o "$here/build/szmodern.dll" "$obj/szmodern.o" "$obj/overlay.o" "$obj/crash.o" "$obj/photo.o" "$obj/gamepad.o" "$obj/aim.o" \
   "$obj"/imgui.o "$obj"/imgui_draw.o "$obj"/imgui_tables.o "$obj"/imgui_widgets.o \
   "$obj"/imgui_impl_win32.o "$obj"/imgui_impl_dx11.o \
   -ld3d11 -ldxgi -ld3dcompiler_47 -luuid -lwinmm -lpsapi -ldwmapi -lgdi32 -lshell32 -lole32

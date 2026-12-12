@@ -21,7 +21,9 @@ No game files are included: you need your own copy of the game.
     saves a PNG at full resolution to `screenshots/` in the game folder ("Open folder" in the panel)
   - gamepad play (XInput): right stick aims with a response curve and adjustable speed, buttons
     press the keys bound in the game's Controls menu, menus work with the D-pad / A / B (F10 →
-    Gamepad). On Windows, PlayStation and Switch controllers need Steam Input set to a gamepad layout
+    Gamepad). Aim assist on LT: partial (slows down and pulls towards enemies) or full (locks on;
+    flick the right stick to switch). On Windows, PlayStation and Switch controllers need Steam Input
+    set to a gamepad layout
   - optional HD texture pack: the game's own textures upscaled 4x with Real-ESRGAN, plus per-pixel
     lighting for the player mech from the height maps the game ships (its original bump-mapping assets)
   - in-game settings menu: **F10** (configurable) or Back + Start on a gamepad. Mouse, keyboard and

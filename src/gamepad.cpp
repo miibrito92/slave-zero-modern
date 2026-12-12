@@ -16,6 +16,7 @@
 
 #include <algorithm>
 
+#include "aim.h"
 #include "config.h"
 
 namespace gamepad {
@@ -37,6 +38,11 @@ float g_carryX = 0, g_carryY = 0;
 long g_totalX = 0, g_totalY = 0;  // injected so far (test log)
 LARGE_INTEGER g_freq, g_lastTake;
 char g_status[128] = "No controller found";
+
+// aim assist (LT held)
+const void* g_lock = nullptr;  // full assist: the locked target
+aim::Target g_aimTarget;
+bool g_aimHave = false;
 
 // the game's own mouse settings (szOptions.ini [Settings])
 float g_mouseSens = 0.3f;
@@ -96,9 +102,9 @@ enum Src { LUp, LDown, LLeft, LRight, RT, LT, BtnA, BtnB, BtnX, BtnY, LB, RB, LS
 struct Binding { const char* action; Src src; int vk; };
 Binding g_play[] = {
     {"FORWARD", LUp, 'W'},          {"BACKWARD", LDown, 'S'},     {"STRAFE_LEFT", LLeft, 'A'},
-    {"STRAFE_RIGHT", LRight, 'D'},  {"FIRE1", RT, VK_LBUTTON},    {"FIRE2", LT, VK_RBUTTON},
+    {"STRAFE_RIGHT", LRight, 'D'},  {"FIRE1", RT, VK_LBUTTON},    {"FIRE2", RB, VK_RBUTTON},
     {"JUMP", BtnA, 'E'},            {"STOMP", BtnB, 'F'},         {"PICKUP", BtnX, VK_CONTROL},
-    {"SWITCH_WEAPON", BtnY, 'C'},   {"ROAR", LB, 'Q'},            {"SUPER_JUMP", RB, 'R'},
+    {"SWITCH_WEAPON", BtnY, 'C'},   {"ROAR", LB, 'Q'},            {"SUPER_JUMP", LS, 'R'},
     {"CENTER_LOOK", RS, VK_END},    {"TURN_LEFT", DLeft, VK_LEFT}, {"TURN_RIGHT", DRight, VK_RIGHT},
     {"LOOK_UP", DUp, VK_UP},        {"LOOK_DOWN", DDown, VK_DOWN},
 };
@@ -160,6 +166,61 @@ bool TestPad(Pad* out) {
     for (int i = 0; i < g_testCount; ++i)
         if (g_frame >= g_test[i].from && g_frame <= g_test[i].to) *out = g_test[i].pad;
     return true;
+}
+
+// Aim assist while LT is held. Partial: aiming slows down over the target nearest the crosshair
+// and is pulled gently towards it. Full: locks onto that target and keeps the crosshair on it; a
+// flick of the right stick switches to the next target on that side. Rates are radians per second.
+void AimAssist(const Pad& p, float rx, bool held, float dt, float* yaw, float* pitch) {
+    static bool wasHeld = false, flicked = false;
+    g_aimHave = false;
+    if (!held || g_cfg.padAssist <= 0) {
+        g_lock = nullptr;
+        wasHeld = false;
+        return;
+    }
+    const float deg = kPi / 180.0f;
+    aim::Target t;
+    if (g_cfg.padAssist >= 2) {
+        // a locked target stays locked while briefly hidden (something passing in front)
+        static float hidden = 0;
+        bool have = g_lock && aim::Track(g_lock, &t);
+        hidden = (have && !t.visible) ? hidden + dt : 0.0f;
+        if (hidden > 0.6f) have = false;
+        if (!wasHeld || !have) {  // acquire: the enemy nearest the crosshair within 30 degrees
+            g_lock = aim::FindTargets(&t, 1, 30.0f * deg) ? t.ctrl : nullptr;
+            have = g_lock != nullptr;
+        }
+        // flick: the nearest other target on that side
+        if (have && !flicked && fabsf(p.rx) > 0.85f) {
+            aim::Target list[16];
+            int n = aim::FindTargets(list, 16, 60.0f * deg);
+            const aim::Target* best = nullptr;
+            for (int i = 0; i < n; ++i)
+                if (list[i].ctrl != g_lock && (list[i].yaw - t.yaw) * p.rx > 0 &&
+                    (!best || fabsf(list[i].yaw - t.yaw) < fabsf(best->yaw - t.yaw)))
+                    best = &list[i];
+            if (best) { g_lock = best->ctrl; t = *best; }
+            flicked = true;
+        }
+        if (fabsf(p.rx) < 0.4f) flicked = false;
+        if (have) {
+            // follow the target; the stick still nudges (for aiming at a part of a big target)
+            *yaw = *yaw * 0.25f + std::min(std::max(t.yaw * 10.0f, -6.0f), 6.0f);
+            *pitch = *pitch * 0.25f + std::min(std::max(t.pitch * 10.0f, -4.0f), 4.0f);
+            g_aimTarget = t;
+            g_aimHave = true;
+        }
+    } else if (aim::FindTargets(&t, 1, 12.0f * deg)) {
+        // slow down over the target, and pull gently towards it
+        if (t.angle < t.radius * 1.5f + 1.5f * deg) { *yaw *= 0.45f; *pitch *= 0.45f; }
+        float pull = 2.5f * std::min(1.0f, 0.3f + fabsf(rx));  // stronger while turning
+        *yaw += std::min(std::max(t.yaw * pull, -0.9f), 0.9f);
+        *pitch += std::min(std::max(t.pitch * pull, -0.6f), 0.6f);
+        g_aimTarget = t;
+        g_aimHave = true;
+    }
+    wasHeld = true;
 }
 
 bool ReadPad(Pad* out) {
@@ -306,6 +367,7 @@ void Update(bool focused, bool blocked, bool frontEnd) {
     float boost = 1.0f + 0.6f * std::min(std::max((boostTime - 0.2f) / 0.4f, 0.0f), 1.0f);
     float yaw = rx * g_cfg.padLookSpeed * boost * kPi / 180.0f;               // radians per second
     float pitch = ry * g_cfg.padLookSpeed * g_cfg.padVertical * kPi / 180.0f;  // up is positive
+    AimAssist(p, rx, src[LT], dt, &yaw, &pitch);
     g_rateX = yaw / kRadPerStep;
     // with the game's "Invert Mouse" on, mouse down (+y) looks down; off, it looks up (measured).
     // The pad has its own invert on top.
@@ -315,6 +377,11 @@ void Update(bool focused, bool blocked, bool frontEnd) {
     // tests: log where the camera looks
     if (g_testCount > 0 && g_frame % 30 == 0 && ExeKnown()) {
         const float* c = ((const float*(__cdecl*)())kGetCamera)();
+        if (g_aimHave)
+            Log("gamepad test f%d rate %.1f %.1f target %p fl %x %s at %.1f %.1f deg (radius %.1f), %.0f away", g_frame, g_rateX, g_rateY,
+                g_aimTarget.ctrl, *(const int*)((const char*)g_aimTarget.ctrl + 0x48), *(const char* const*)((const char*)g_aimTarget.ctrl + 0x4c),
+                g_aimTarget.yaw * 180.0f / kPi, g_aimTarget.pitch * 180.0f / kPi, g_aimTarget.radius * 180.0f / kPi,
+                g_aimTarget.dist);
         Log("gamepad test f%d counts %ld %ld yaw %.1f pitch %.1f pos %.0f %.0f %.0f keys%s%s%s%s", g_frame, g_totalX, g_totalY,
             atan2f(c[2], c[10]) * 180.0f / kPi, asinf(std::min(std::max(c[6], -1.0f), 1.0f)) * 180.0f / kPi, c[12],
             c[13], c[14], g_keys['W'] ? " W" : "", g_keys['E'] ? " E" : "", g_keys[VK_LBUTTON] ? " LMB" : "",

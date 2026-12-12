@@ -701,6 +701,15 @@ void DrawGamepadTab() {
     Label("Turn boost");
     Check("##pboost", &c.padBoost);
     Help("Holding the right stick all the way sideways turns faster after a moment, for quick about-turns.");
+    Label("Aim assist (hold LT)");
+    {
+        const char* n[] = {"Off", "Partial: slow down and pull towards targets", "Full: lock on"};
+        Combo("##passist", &c.padAssist, n, 3);
+        Help("Hold LT to aim at enemies. Partial: aiming slows down over an enemy and is gently pulled "
+             "towards it; you still do the aiming. Full: locks onto the enemy nearest the crosshair and keeps "
+             "it there while LT is held; flick the right stick to switch to the next enemy on that side. "
+             "Only enemies in front of you and in plain view count.");
+    }
     Label("Invert up / down");
     Check("##pinv", &c.padInvertY);
     Help("Pushing the right stick up looks down. Independent of the game's own Invert Mouse setting.");
@@ -709,10 +718,12 @@ void DrawGamepadTab() {
     static const char* const kButtons[][2] = {
         {"Left stick", "move and strafe"},
         {"Right stick", "aim  (click: center the view)"},
-        {"RT / LT", "fire / second fire"},
+        {"RT / RB", "fire / second fire"},
+        {"LT", "aim assist (hold)"},
         {"A / B", "jump / stomp"},
         {"X / Y", "pick up / switch weapon"},
-        {"LB / RB", "roar / super jump"},
+        {"LB", "roar"},
+        {"Left stick click", "super jump"},
         {"D-pad", "turn and look"},
         {"Start", "the game's menu"},
         {"Back + Start", "this settings menu"},

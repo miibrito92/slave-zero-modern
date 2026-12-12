@@ -40,6 +40,7 @@ struct Config {
     float padCurve = 1.8f;        // response curve exponent (1 = linear)
     int padInvertY = 0;
     int padBoost = 1;             // turn faster after the stick is held fully sideways for a moment
+    int padAssist = 1;            // aim assist while LT is held: 0 off, 1 partial, 2 full (lock on)
     // test automation (environment): screenshot frames, exit frame
     std::vector<int> shotFrames;
     int exitFrame = 0;
