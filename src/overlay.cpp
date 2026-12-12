@@ -24,6 +24,7 @@
 
 #include "config.h"
 #include "photo.h"
+#include "gamepad.h"
 #include "fonts.h"  // generated: kFontExo2 / kFontOrbitron
 #include "imgui.h"
 #include "imgui_impl_dx11.h"
@@ -119,8 +120,17 @@ void SetPaused(bool on) { g_paused = on && g_canPause; }
 
 // keyboard / mouse polling
 POINT g_cursorFrozen;
-SHORT WINAPI HookGetAsyncKeyState(int vk) { return InputBlocked() ? 0 : GetAsyncKeyState(vk); }
-SHORT WINAPI HookGetKeyState(int vk) { return InputBlocked() ? 0 : GetKeyState(vk); }
+// the controller's keys are added in (gamepad.cpp)
+SHORT WINAPI HookGetAsyncKeyState(int vk) {
+    if (InputBlocked()) return 0;
+    SHORT r = GetAsyncKeyState(vk);
+    return gamepad::KeyHeld(vk) ? (SHORT)(r | 0x8000) : r;
+}
+SHORT WINAPI HookGetKeyState(int vk) {
+    if (InputBlocked()) return 0;
+    SHORT r = GetKeyState(vk);
+    return gamepad::KeyHeld(vk) ? (SHORT)(r | 0xff80) : r;
+}
 BOOL WINAPI HookGetCursorPos(POINT* p) {
     if (InputBlocked() && p) { *p = g_cursorFrozen; return TRUE; }
     return GetCursorPos(p);
@@ -165,7 +175,19 @@ HRESULT WINAPI HookGetDeviceState(void* self, DWORD cb, void* data) {
         if (data) memset(data, 0, cb);
         return S_OK;
     }
-    return h ? h->getState(self, cb, data) : E_FAIL;
+    HRESULT r = h ? h->getState(self, cb, data) : E_FAIL;
+    // the mouse (DIMOUSESTATE / DIMOUSESTATE2): add the controller's look movement and buttons
+    if (SUCCEEDED(r) && data && (cb == 16 || cb == 20) && gamepad::Connected()) {
+        LONG* axes = (LONG*)data;
+        long dx, dy;
+        gamepad::TakeMouse(&dx, &dy);
+        axes[0] += dx;
+        axes[1] += dy;
+        BYTE* buttons = (BYTE*)data + 12;
+        for (int i = 0; i < 3; ++i)
+            if (gamepad::MouseButton(i)) buttons[i] = 0x80;
+    }
+    return r;
 }
 HRESULT WINAPI HookGetDeviceData(void* self, DWORD cbObj, void* rgdod, DWORD* inOut, DWORD flags) {
     const VtblHooks* h = HooksFor(self);
@@ -644,6 +666,70 @@ void DrawFilter() {
     ImGui::EndTable();
 }
 
+void DrawGamepadTab() {
+    if (!BeginForm("gamepad")) return;
+    Config& c = g_cfg;
+    Section("Gamepad");
+    Label("Play with a gamepad");
+    Check("##padon", &c.padEnabled);
+    Help("Play with an Xbox-style (XInput) controller. On Linux / Steam Deck any controller works; on "
+         "Windows, PlayStation and Switch controllers work through Steam Input (set to a gamepad layout, "
+         "not keyboard and mouse).");
+    ImGui::SameLine();
+    ImGui::TextColored(gamepad::Connected() ? kAccent : kMuted, "  %s", gamepad::Status());
+    ImGui::BeginDisabled(!c.padEnabled);
+    Section("Aiming (right stick)");
+    Label("Look speed");
+    if (ImGui::SliderFloat("##plook", &c.padLookSpeed, 40.0f, 600.0f, "%.0f\xc2\xb0 per second", ImGuiSliderFlags_Logarithmic)) g_changed = true;
+    Help("How fast you turn with the right stick pushed all the way.");
+    Label("Vertical speed");
+    {
+        float pct = c.padVertical * 100.0f;
+        if (ImGui::SliderFloat("##pvert", &pct, 20.0f, 150.0f, "%.0f%%")) { c.padVertical = pct / 100.0f; g_changed = true; }
+        Help("Up and down look speed, relative to turning.");
+    }
+    Label("Response curve");
+    if (ImGui::SliderFloat("##pcurve", &c.padCurve, 1.0f, 3.0f, "%.1f")) g_changed = true;
+    Help("1 is linear. Higher values make small stick movements slower, for precise aiming, while "
+         "a full push still turns at full speed.");
+    Label("Deadzone");
+    {
+        float pct = c.padDeadzone * 100.0f;
+        if (ImGui::SliderFloat("##pdead", &pct, 0.0f, 40.0f, "%.0f%%")) { c.padDeadzone = pct / 100.0f; g_changed = true; }
+        Help("How far the sticks must move before anything happens. Raise it if the view drifts on its own.");
+    }
+    Label("Turn boost");
+    Check("##pboost", &c.padBoost);
+    Help("Holding the right stick all the way sideways turns faster after a moment, for quick about-turns.");
+    Label("Invert up / down");
+    Check("##pinv", &c.padInvertY);
+    Help("Pushing the right stick up looks down. Independent of the game's own Invert Mouse setting.");
+    ImGui::EndDisabled();
+    Section("Buttons");
+    static const char* const kButtons[][2] = {
+        {"Left stick", "move and strafe"},
+        {"Right stick", "aim  (click: center the view)"},
+        {"RT / LT", "fire / second fire"},
+        {"A / B", "jump / stomp"},
+        {"X / Y", "pick up / switch weapon"},
+        {"LB / RB", "roar / super jump"},
+        {"D-pad", "turn and look"},
+        {"Start", "the game's menu"},
+        {"Back + Start", "this settings menu"},
+        {"In menus", "D-pad or left stick to choose, A to select, B to go back"},
+    };
+    for (const auto& b : kButtons) {
+        Label(b[0]);
+        ImGui::TextColored(kMuted, "%s", b[1]);
+    }
+    ImGui::EndTable();
+    ImGui::Spacing();
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextColored(kMuted, "Buttons press the keys bound in the game's own Controls menu, so changing a key "
+                               "there still works with the controller.");
+    ImGui::PopTextWrapPos();
+}
+
 void DrawOverlayTab() {
     if (!BeginForm("overlay")) return;
     Config& c = g_cfg;
@@ -993,10 +1079,19 @@ void DrawPanel(int outW, int outH, float* gamma, bool inMenu) {
     ImGui::BeginChild("##settings", ImVec2(ImGui::GetContentRegionAvail().x - helpW - ImGui::GetStyle().ItemSpacing.x, bodyH),
                       ImGuiChildFlags_NavFlattened);
     if (ImGui::BeginTabBar("##tabs")) {
-        if (ImGui::BeginTabItem("Display")) { DrawDisplay(); ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("Graphics")) { DrawGraphics(gamma); ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("Screen filter")) { DrawFilter(); ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("Menu & launcher")) { DrawOverlayTab(); ImGui::EndTabItem(); }
+        // tests: SZM_TEST_TAB=<tab name> selects that tab the first time the panel opens
+        static char testTab[32] = "?";
+        if (testTab[0] == '?' && !GetEnvironmentVariableA("SZM_TEST_TAB", testTab, sizeof testTab)) testTab[0] = 0;
+        auto tab = [&](const char* name) {
+            ImGuiTabItemFlags f = 0;
+            if (testTab[0] && strcmp(testTab, name) == 0) { f = ImGuiTabItemFlags_SetSelected; testTab[0] = 0; }
+            return ImGui::BeginTabItem(name, nullptr, f);
+        };
+        if (tab("Display")) { DrawDisplay(); ImGui::EndTabItem(); }
+        if (tab("Graphics")) { DrawGraphics(gamma); ImGui::EndTabItem(); }
+        if (tab("Screen filter")) { DrawFilter(); ImGui::EndTabItem(); }
+        if (tab("Gamepad")) { DrawGamepadTab(); ImGui::EndTabItem(); }
+        if (tab("Menu & launcher")) { DrawOverlayTab(); ImGui::EndTabItem(); }
         ImGui::EndTabBar();
     }
     ImGui::EndChild();
@@ -1144,6 +1239,14 @@ void Render(ID3D11RenderTargetView* rtv, int outW, int outH, float* gamma, bool 
     static bool keyWas = false, padWas = false;
     bool key = focused && KeyDown(g_cfg.overlayKey);
     WORD pad = focused ? PadButtons() : 0;
+    gamepad::Update(focused, InputBlocked(), inMenu);
+    if (gamepad::Connected()) {  // the game loads its input plugin after we start: hook it once it is there
+        static DWORD lastHook = 0;
+        if (GetTickCount() - lastHook > 2000) {
+            lastHook = GetTickCount();
+            HookGameModules();
+        }
+    }
     bool chord = (pad & XINPUT_GAMEPAD_BACK) && (pad & XINPUT_GAMEPAD_START);
     if ((key && !keyWas) || (chord && !padWas)) {
         if (photo::Active()) ExitPhoto();

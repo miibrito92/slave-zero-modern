@@ -190,6 +190,15 @@ Keyboard and mouse come from `Scripts/wInputKBM.dll` (DirectInput plus `GetAsync
 the game's modules and the `Acquire` / `GetDeviceState` / `GetDeviceData` slots of dinput's device
 vtable (shared by all devices, so hooking a throwaway device covers the game's).
 
+Bindings are read from `szOptions.ini` `[Controls]` (`ACTION_1`..`_3`, names in the table at
+`0x10006290` of the plugin: letters, digits, named keys, `LEFT_MOUSE` = -1 ... and `JOYSTICK_*`).
+Keys are polled with `GetAsyncKeyState` for codes 8..255; mouse buttons and movement come from a
+DirectInput mouse (`DIMOUSESTATE`) when `Mouse Capture=1`. Each frame the plugin turns the movement
+into `trunc(lX * sensitivity)` steps, the sensitivity being the exe's float at `0x4dbc78`, and the
+game turns about 0.256 degrees per step. With `Invert Mouse=1`, +lY looks down. The front end runs
+in game mode 2 like gameplay; mode 3 is the in-mission Esc menu. Gamepad play (`gamepad.cpp`) adds
+its keys to the hooked `GetAsyncKeyState` and its movement and buttons to the mouse state.
+
 ## Cameras (photo mode)
 
 `GetCamera` (exported, `0x40cac0`) returns `0x4e28c0 + index * 0x5c`: five cameras of 23 floats,

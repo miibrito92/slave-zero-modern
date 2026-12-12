@@ -32,6 +32,14 @@ struct Config {
     int overlayHint = 1;       // show "F10: settings" for a few seconds at startup
     int pauseInOverlay = 1;    // freeze the game while the overlay is open
     int startDirectly = 0;     // [Launcher] StartDirectly: the launcher skips its window
+    // gamepad play ([Gamepad])
+    int padEnabled = 1;
+    float padLookSpeed = 160.0f;  // degrees per second, right stick all the way sideways
+    float padVertical = 0.65f;    // vertical look speed relative to horizontal
+    float padDeadzone = 0.12f;
+    float padCurve = 1.8f;        // response curve exponent (1 = linear)
+    int padInvertY = 0;
+    int padBoost = 1;             // turn faster after the stick is held fully sideways for a moment
     // test automation (environment): screenshot frames, exit frame
     std::vector<int> shotFrames;
     int exitFrame = 0;

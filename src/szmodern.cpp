@@ -101,6 +101,13 @@ static void LoadConfig() {
     c.overlayHint = GetPrivateProfileIntA("Overlay", "ShowHint", c.overlayHint, path);
     c.pauseInOverlay = GetPrivateProfileIntA("Overlay", "PauseGame", c.pauseInOverlay, path);
     c.startDirectly = GetPrivateProfileIntA("Launcher", "StartDirectly", c.startDirectly, path);
+    c.padEnabled = GetPrivateProfileIntA("Gamepad", "Enabled", c.padEnabled, path);
+    c.padLookSpeed = std::min(std::max(IniFloat(path, "Gamepad", "LookSpeed", c.padLookSpeed), 40.0f), 600.0f);
+    c.padVertical = std::min(std::max(IniFloat(path, "Gamepad", "VerticalSpeed", c.padVertical), 0.2f), 1.5f);
+    c.padDeadzone = std::min(std::max(IniFloat(path, "Gamepad", "Deadzone", c.padDeadzone), 0.0f), 0.5f);
+    c.padCurve = std::min(std::max(IniFloat(path, "Gamepad", "ResponseCurve", c.padCurve), 1.0f), 3.0f);
+    c.padInvertY = GetPrivateProfileIntA("Gamepad", "InvertY", c.padInvertY, path);
+    c.padBoost = GetPrivateProfileIntA("Gamepad", "TurnBoost", c.padBoost, path);
 
     c.renderScale = std::min(std::max(c.renderScale, 0.25f), 4.0f);
     c.anisotropy = std::min(std::max(c.anisotropy, 1), 16);
@@ -163,6 +170,13 @@ void SaveConfig() {
     IniPut(path, "Overlay", "ShowHint", "%.0f", c.overlayHint);
     IniPut(path, "Overlay", "PauseGame", "%.0f", c.pauseInOverlay);
     IniPut(path, "Launcher", "StartDirectly", "%.0f", c.startDirectly);
+    IniPut(path, "Gamepad", "Enabled", "%.0f", c.padEnabled);
+    IniPut(path, "Gamepad", "LookSpeed", "%.0f", c.padLookSpeed);
+    IniPut(path, "Gamepad", "VerticalSpeed", "%.2f", c.padVertical);
+    IniPut(path, "Gamepad", "Deadzone", "%.2f", c.padDeadzone);
+    IniPut(path, "Gamepad", "ResponseCurve", "%.2f", c.padCurve);
+    IniPut(path, "Gamepad", "InvertY", "%.0f", c.padInvertY);
+    IniPut(path, "Gamepad", "TurnBoost", "%.0f", c.padBoost);
 }
 
 // ============================================================================

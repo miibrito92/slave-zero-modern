@@ -28,6 +28,7 @@ launcher/build-linux-container.sh  # AppImage for releases (Ubuntu 22.04 contain
 | `src/szmodern.cpp` | The Direct3D 11 renderer (the game's `hwAPI` plugin interface) |
 | `src/overlay.cpp` | In-game settings menu (F10), input blocking and pause |
 | `src/photo.cpp` | Photo mode camera (engine camera 0 swap), PNG capture |
+| `src/gamepad.cpp` | Gamepad play: XInput fed into the game's keyboard / mouse input |
 | `src/crash.cpp` | Crash report (`szModern-crash.txt` + minidump) and first-chance exception log |
 | `src/shaders.h` | Scene shader and post-processing filters |
 | `docs/hwapi.md` | Reverse-engineering notes: plugin interface, data layouts, hooked addresses |
@@ -50,7 +51,7 @@ tools/headless-test.sh "1250" 1300 240 "100:1b,300:0d,750:0d,900:0d,1000:25,1100
 ```
 
 Environment switches understood by the renderer (tests only): `SZM_SHOTS` (frames, or `start-end/step`), `SZM_EXIT`, `SZM_KEYS`,
-`SZM_LOGTEX`, `SZM_TEST_RESTART`, `SZM_TEST_APPLY`, `SZM_TEST_CRASH=<frame>`, `SZM_TEST_FOV=<frame>:<vertical degrees>`, `SZM_TEST_PHOTO=<frame>:<forward>:<yaw degrees>[:<up>]` (plus `SZM_TEST_ORBIT=1` to orbit the Slave). The launcher has `SZL_SHOT`,
+`SZM_LOGTEX`, `SZM_TEST_RESTART`, `SZM_TEST_APPLY`, `SZM_TEST_CRASH=<frame>`, `SZM_TEST_FOV=<frame>:<vertical degrees>`, `SZM_TEST_PHOTO=<frame>:<forward>:<yaw degrees>[:<up>]` (plus `SZM_TEST_ORBIT=1` to orbit the Slave), `SZM_TEST_PAD="<from>-<to>:<buttons hex>:<lx>:<ly>:<rx>:<ry>:<lt>:<rt>;..."` (a simulated controller; logs where the camera looks), `SZM_TEST_TAB=<tab name>`. The launcher has `SZL_SHOT`,
 `SZL_TAB`, `SZL_SCALE`, `SZL_REPORT`, `SZL_AUTOPLAY` and `SZL_CRASHDLG`. Tests rewrite `szModern.ini` in the game folder, so back it up first.
 
 `szModern.log` next to the game records what the renderer did; please attach it to bug reports.
