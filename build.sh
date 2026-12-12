@@ -29,5 +29,5 @@ flags=(-O2 -std=c++17 -fno-exceptions -fno-rtti -Wall -Wextra -Wno-unused-parame
 "$cxx" -shared -static -o "$here/build/szmodern.dll" "$obj/szmodern.o" "$obj/overlay.o" "$obj/crash.o" "$obj/photo.o" \
   "$obj"/imgui.o "$obj"/imgui_draw.o "$obj"/imgui_tables.o "$obj"/imgui_widgets.o \
   "$obj"/imgui_impl_win32.o "$obj"/imgui_impl_dx11.o \
-  -ld3d11 -ldxgi -ld3dcompiler_47 -luuid -lwinmm -lpsapi -ldwmapi -lgdi32
+  -ld3d11 -ldxgi -ld3dcompiler_47 -luuid -lwinmm -lpsapi -ldwmapi -lgdi32 -lshell32 -lole32
 echo "built $here/build/szmodern.dll"

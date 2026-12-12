@@ -16,8 +16,9 @@ No game files are included: you need your own copy of the game.
   - screen filters: scanlines, CRT (aperture grille), curved CRT, retro 640x480 pixels, VHS — F9 cycles in game
   - widescreen polish: 4:3 menus/intro, optional HUD at the screen edges
   - field of view slider (launcher and in game), live; the game's menus keep the original view
-  - photo mode (F10 → Photo mode): freezes the game, free camera (mouse/keyboard or gamepad), HUD
-    hidden, Enter/F12 saves a PNG at full resolution to `screenshots/` in the game folder
+  - photo mode (F10 → Photo mode): freezes the game, free camera (mouse/keyboard or gamepad) or an
+    orbit around the Slave (O), mouse look without holding a button (Tab), HUD hidden, Enter/F12
+    saves a PNG at full resolution to `screenshots/` in the game folder ("Open folder" in the panel)
   - optional HD texture pack: the game's own textures upscaled 4x with Real-ESRGAN, plus per-pixel
     lighting for the player mech from the height maps the game ships (its original bump-mapping assets)
   - in-game settings menu: **F10** (configurable) or Back + Start on a gamepad. Mouse, keyboard and

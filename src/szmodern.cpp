@@ -107,7 +107,14 @@ static void LoadConfig() {
 
     char env[512];
     if (GetEnvironmentVariableA("SZM_SHOTS", env, sizeof env)) {
-        for (char* t = strtok(env, ","); t; t = strtok(nullptr, ",")) c.shotFrames.push_back(atoi(t));
+        for (char* t = strtok(env, ","); t; t = strtok(nullptr, ",")) {
+            int a = 0, b = 0, step = 0;  // "start-end/step" is a range
+            if (sscanf(t, "%d-%d/%d", &a, &b, &step) == 3 && step > 0) {
+                for (int f = a; f <= b; f += step) c.shotFrames.push_back(f);
+            } else {
+                c.shotFrames.push_back(atoi(t));
+            }
+        }
     }
     if (GetEnvironmentVariableA("SZM_EXIT", env, sizeof env)) c.exitFrame = atoi(env);
     if (GetEnvironmentVariableA("SZM_KEYS", env, sizeof env)) {

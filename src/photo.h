@@ -15,8 +15,13 @@ void Stop();
 void Reset();       // back to where the game's camera was when photo mode started
 
 // Free camera input. Distances are in world units (the Slave is roughly 60 units tall).
+// In orbit mode the camera circles the Slave and always faces it: Look turns around it, Move's
+// forward is the distance (positive comes closer), right circles sideways and up raises the point
+// it looks at.
 void Move(float forward, float right, float up);
 void Look(float yawRadians, float pitchRadians);
+void SetOrbit(bool on);  // turning it off leaves the camera where it is, as a free camera
+bool Orbiting();
 
 // Called by the renderer.
 void BeginFrame();  // hwAPI_BeginFrame: install the photo camera

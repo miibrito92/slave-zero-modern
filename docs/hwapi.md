@@ -201,4 +201,4 @@ position in world x, y, z (z up). `[18]` is the map region used for visibility
 `RenderTimeslice` (`0x4353e0`) calls `ClearViewSurface` and `BeginFrame` before it renders the
 active cameras, so the renderer swaps camera 0 for the photo camera in `BeginFrame` and puts the
 game's camera back in `ShowViewSurface`. The player controller (`GetLocalPlayerCtrl`) points to the
-Slave's object at `+0x30`; object `+0x60` held the spawn point in tests (not checked while walking).
+Slave's object at `+0x30`; object `+0x60` is its live position (world x, y, z at its feet; photo mode orbits it).

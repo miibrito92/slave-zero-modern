@@ -12,6 +12,7 @@
 #include <windows.h>
 #include <d3d11.h>
 #include <psapi.h>
+#include <shellapi.h>
 #include <xinput.h>
 #include <math.h>
 #include <stdio.h>
@@ -683,7 +684,45 @@ bool RestartPending() {
 bool g_photoPanel = true;     // the photo mode controls are shown
 float g_photoSpeed = 150.0f;  // world units per second
 bool g_looking = false;       // mouse look in progress (right button, or left button off the panel)
+bool g_lookLock = false;      // mouse look stays on without holding a button (Tab / middle click)
 POINT g_lookAnchor;
+
+void StartLooking() {
+    if (g_looking) return;
+    g_looking = true;
+    GetCursorPos(&g_lookAnchor);
+    ShowCursor(FALSE);
+}
+
+void StopLooking() {
+    if (!g_looking) return;
+    g_looking = false;
+    SetCursorPos(g_lookAnchor.x, g_lookAnchor.y);
+    ShowCursor(TRUE);
+}
+
+void SetLookLock(bool on) {
+    g_lookLock = on;
+    if (on) StartLooking();
+    else if (!KeyDown(VK_RBUTTON) && !KeyDown(VK_LBUTTON)) StopLooking();
+}
+
+void ScreenshotDir(char* out, size_t n) { snprintf(out, n, "%s\\screenshots", g_gameDir); }
+
+// opens Explorer on the folder (on its own thread: ShellExecute can take a moment)
+char g_openDir[MAX_PATH];
+DWORD WINAPI OpenFolderThread(LPVOID) {
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    ShellExecuteA(nullptr, "open", g_openDir, nullptr, nullptr, SW_SHOWNORMAL);
+    CoUninitialize();
+    return 0;
+}
+
+void OpenScreenshotFolder() {
+    ScreenshotDir(g_openDir, sizeof g_openDir);
+    CreateDirectoryA(g_openDir, nullptr);
+    if (HANDLE th = CreateThread(nullptr, 0, &OpenFolderThread, nullptr, 0, nullptr)) CloseHandle(th);
+}
 
 void SetNav(bool on) {
     ImGuiIO& io = ImGui::GetIO();
@@ -698,15 +737,14 @@ void EnterPhoto() {
     photo::Start();
     g_photoPanel = true;
     g_looking = false;
+    g_lookLock = false;
     SetNav(false);
 }
 
 void ExitPhoto() {
     if (!photo::Active()) return;
-    if (g_looking) {
-        g_looking = false;
-        ShowCursor(TRUE);
-    }
+    g_lookLock = false;
+    StopLooking();
     photo::Stop();
     SetNav(true);
     SetOpen(true);  // back to the settings panel
@@ -714,8 +752,10 @@ void ExitPhoto() {
 }
 
 // Camera control. Keyboard and mouse: WASD move, Space/E up, Ctrl/Q down, Shift faster, Alt slower,
-// hold the right mouse button (or the left one away from the panel) to look, arrow keys turn,
-// mouse wheel changes speed. Gamepad: left stick move, right stick look, triggers down/up.
+// hold the right mouse button (or the left one away from the panel) to look, or Tab / middle click
+// to keep looking without a button, arrow keys turn, mouse wheel changes speed (orbit: distance).
+// Gamepad: left stick move, right stick look, triggers down/up. In orbit mode the same controls
+// circle the Slave (photo.cpp).
 void UpdatePhotoCamera(bool focused) {
     static LARGE_INTEGER last = {};
     LARGE_INTEGER now;
@@ -724,6 +764,7 @@ void UpdatePhotoCamera(bool focused) {
     last = now;
     dt = std::min(dt, 0.1f);
     if (!focused) {
+        g_lookLock = false;
         if (g_looking) { g_looking = false; ShowCursor(TRUE); }
         return;
     }
@@ -744,16 +785,10 @@ void UpdatePhotoCamera(bool focused) {
     // mouse look: the cursor is hidden and kept in place while a button is held
     bool rmb = KeyDown(VK_RBUTTON), lmb = KeyDown(VK_LBUTTON);
     static bool rmbWas = true, lmbWas = true;  // a press must start inside photo mode
-    if (!g_looking && ((rmb && !rmbWas) || (lmb && !lmbWas && !io.WantCaptureMouse))) {
-        g_looking = true;
-        GetCursorPos(&g_lookAnchor);
-        ShowCursor(FALSE);
-    }
+    if (!g_looking && ((rmb && !rmbWas) || (lmb && !lmbWas && !io.WantCaptureMouse))) StartLooking();
     if (g_looking) {
-        if (!rmb && !lmb) {
-            g_looking = false;
-            SetCursorPos(g_lookAnchor.x, g_lookAnchor.y);
-            ShowCursor(TRUE);
+        if (!rmb && !lmb && !g_lookLock) {
+            StopLooking();
         } else {
             POINT p;
             GetCursorPos(&p);
@@ -765,8 +800,10 @@ void UpdatePhotoCamera(bool focused) {
     }
     rmbWas = rmb;
     lmbWas = lmb;
-    if (!io.WantCaptureMouse && io.MouseWheel != 0.0f)
-        g_photoSpeed = std::min(std::max(g_photoSpeed * powf(1.25f, io.MouseWheel), 10.0f), 2000.0f);
+    // the wheel changes the speed; in orbit mode it zooms (closer / further)
+    float wheel = (!io.WantCaptureMouse || g_looking) ? io.MouseWheel : 0.0f;
+    if (wheel != 0.0f && !photo::Orbiting())
+        g_photoSpeed = std::min(std::max(g_photoSpeed * powf(1.25f, wheel), 10.0f), 2000.0f);
 
     XINPUT_GAMEPAD pad;
     if (PadState(&pad)) {
@@ -783,24 +820,36 @@ void UpdatePhotoCamera(bool focused) {
     }
     photo::Look(yaw, pitch);
     photo::Move(fwd * speed * dt, right * speed * dt, up * speed * dt);
+    if (wheel != 0.0f && photo::Orbiting()) photo::Move(wheel * std::max(g_photoSpeed * 0.15f, 8.0f), 0, 0);
 }
 
 // Edge-triggered actions (take photo, hide panel, leave).
 void PhotoActions(bool focused) {
-    static bool enterWas = true, f12Was = true, hWas = true, escWas = true;
+    static bool enterWas = true, f12Was = true, hWas = true, escWas = true, tabWas = true, mmbWas = true, oWas = true;
     static WORD padWas = 0xffff;
     XINPUT_GAMEPAD pad = {};
     PadState(&pad);
     bool enter = focused && KeyDown(VK_RETURN), f12 = focused && KeyDown(VK_F12), h = focused && KeyDown('H');
-    bool esc = focused && KeyDown(VK_ESCAPE);
+    bool esc = focused && KeyDown(VK_ESCAPE), tab = focused && KeyDown(VK_TAB), mmb = focused && KeyDown(VK_MBUTTON);
+    bool o = focused && KeyDown('O');
     WORD pressed = pad.wButtons & ~padWas;
-    if ((enter && !enterWas) || (f12 && !f12Was) || (pressed & XINPUT_GAMEPAD_A)) photo::RequestShot();
+    bool typing = ImGui::GetIO().WantTextInput;
+    if ((enter && !enterWas && !typing) || (f12 && !f12Was) || (pressed & XINPUT_GAMEPAD_A)) photo::RequestShot();
     if ((h && !hWas) || (pressed & XINPUT_GAMEPAD_Y)) g_photoPanel = !g_photoPanel;
+    if ((tab && !tabWas) || (mmb && !mmbWas)) SetLookLock(!g_lookLock);
+    if ((o && !oWas) || (pressed & XINPUT_GAMEPAD_X)) photo::SetOrbit(!photo::Orbiting());
     bool leave = ((esc && !escWas) || (pressed & XINPUT_GAMEPAD_B)) && !ImGui::IsAnyItemActive();
+    if (leave && g_lookLock && !(pressed & XINPUT_GAMEPAD_B)) {  // Esc first lets go of the mouse
+        SetLookLock(false);
+        leave = false;
+    }
     enterWas = enter;
     f12Was = f12;
     hWas = h;
     escWas = esc;
+    tabWas = tab;
+    mmbWas = mmb;
+    oWas = o;
     padWas = pad.wButtons;
     if (leave) ExitPhoto();
 }
@@ -809,9 +858,10 @@ void DrawPhotoUi(int outW, int outH) {
     ImDrawList* fg = ImGui::GetForegroundDrawList();
     // notice after a photo was saved (never part of the photo: capture happens before this)
     if (photo::Saving() || photo::SinceSaved() < 4.0) {
-        char text[MAX_PATH + 32];
+        char text[2 * MAX_PATH + 32], dir[MAX_PATH];
+        ScreenshotDir(dir, sizeof dir);
         if (photo::Saving()) snprintf(text, sizeof text, "Saving photo...");
-        else snprintf(text, sizeof text, "Saved  screenshots\\%s", photo::LastSaved());
+        else snprintf(text, sizeof text, "Saved  %s\\%s", dir, photo::LastSaved());
         ImVec2 ts = ImGui::CalcTextSize(text);
         float pad = 14 * g_scale;
         ImVec2 p0(outW * 0.5f - ts.x * 0.5f - pad, 40 * g_scale);
@@ -821,7 +871,8 @@ void DrawPhotoUi(int outW, int outH) {
         fg->AddText(ImVec2(p0.x + pad, p0.y + pad * 0.7f), IM_COL32(200, 235, 195, 255), text);
     }
     if (!g_photoPanel) {
-        fg->AddText(ImVec2(24 * g_scale, outH - 40 * g_scale), IM_COL32(200, 235, 195, 110), "H   show photo controls");
+        fg->AddText(ImVec2(24 * g_scale, outH - 40 * g_scale), IM_COL32(200, 235, 195, 110),
+                    photo::Orbiting() ? "H   show photo controls      (orbit)" : "H   show photo controls");
         return;
     }
     ImGui::SetNextWindowPos(ImVec2(24 * g_scale, outH - 24 * g_scale), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
@@ -834,10 +885,19 @@ void DrawPhotoUi(int outW, int outH) {
     ImGui::TextColored(kAccent, "PHOTO MODE");
     ImGui::PopFont();
     ImGui::PushTextWrapPos(0.0f);
-    ImGui::TextColored(kMuted, "Hold right mouse: look    WASD: move    Space / Ctrl: up / down");
-    ImGui::TextColored(kMuted, "Shift: faster    Wheel: speed    Enter / F12: take photo");
-    ImGui::TextColored(kMuted, "H: hide this panel    Esc: back to settings");
-    ImGui::TextColored(kMuted, "Gamepad: sticks move / look, LT / RT down / up, A photo, Y hide, B back");
+    if (g_lookLock)
+        ImGui::TextColored(kAccent, "Mouse look is on: move the mouse to look.  Tab / Esc: get the cursor back");
+    else
+        ImGui::TextColored(kMuted, "Hold right mouse: look    Tab / middle click: look without holding");
+    if (photo::Orbiting()) {
+        ImGui::TextColored(kMuted, "Orbit: mouse / A D circle the Slave    W S / wheel: closer / further");
+        ImGui::TextColored(kMuted, "Space / Ctrl: aim higher / lower    O: free camera");
+    } else {
+        ImGui::TextColored(kMuted, "WASD: move    Space / Ctrl: up / down    Shift: faster    Wheel: speed");
+        ImGui::TextColored(kMuted, "O: orbit around the Slave");
+    }
+    ImGui::TextColored(kMuted, "Enter / F12: take photo    H: hide this panel    Esc: back to settings");
+    ImGui::TextColored(kMuted, "Gamepad: sticks move / look, LT / RT down / up, A photo, X orbit, Y hide, B back");
     ImGui::PopTextWrapPos();
     ImGui::Separator();
     if (ImGui::BeginTable("##photoform", 2, ImGuiTableFlags_SizingStretchProp)) {
@@ -861,6 +921,18 @@ void DrawPhotoUi(int outW, int outH) {
         }
         label("Camera speed");
         ImGui::SliderFloat("##pspeed", &g_photoSpeed, 10.0f, 2000.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
+        label("Orbit the Slave");
+        {
+            bool orbit = photo::Orbiting();
+            if (ImGui::Checkbox("##porbit", &orbit)) photo::SetOrbit(orbit);
+        }
+        label("Mouse look");
+        {
+            bool lock = g_lookLock;
+            if (ImGui::Checkbox("##plock", &lock)) SetLookLock(lock);
+            ImGui::SameLine();
+            ImGui::TextColored(kMuted, "without holding a button");
+        }
         label("Hide HUD");
         ImGui::Checkbox("##phud", &photo::hideHud);
         label("Screen filter");
@@ -870,6 +942,13 @@ void DrawPhotoUi(int outW, int outH) {
     if (ImGui::Button("Take photo")) photo::RequestShot();
     ImGui::SameLine();
     if (ImGui::Button("Reset camera")) photo::Reset();
+    ImGui::SameLine();
+    if (ImGui::Button("Open folder")) OpenScreenshotFolder();
+    if (ImGui::IsItemHovered()) {
+        char dir[MAX_PATH];
+        ScreenshotDir(dir, sizeof dir);
+        ImGui::SetTooltip("Photos are saved to %s", dir);
+    }
     ImGui::SameLine();
     if (ImGui::Button("Back")) {
         ImGui::End();
@@ -1102,7 +1181,7 @@ void Render(ID3D11RenderTargetView* rtv, int outW, int outH, float* gamma, bool 
         if (const char* colon = strchr(env, ':'); fovFrame > 0 && colon) fovValue = (float)atof(colon + 1);
     }
     // tests: SZM_TEST_PHOTO=<frame>:<forward>:<yaw degrees>[:<up>] enters photo mode, moves the
-    // camera and takes a photo 20 frames later, then leaves at +40
+    // camera and takes a photo 20 frames later, then leaves at +40 (SZM_TEST_ORBIT=1: in orbit mode)
     static int photoFrame = -1;
     static float photoArgs[3] = {};
     if (photoFrame < 0) {
@@ -1113,6 +1192,7 @@ void Render(ID3D11RenderTargetView* rtv, int outW, int outH, float* gamma, bool 
     }
     if (photoFrame > 0 && frameNo + 1 == photoFrame) {
         EnterPhoto();
+        if (GetEnvironmentVariableA("SZM_TEST_ORBIT", nullptr, 0)) photo::SetOrbit(true);
         photo::Move(photoArgs[0], 0, photoArgs[2]);
         photo::Look(photoArgs[1] * kPi / 180.0f, 0);
     }

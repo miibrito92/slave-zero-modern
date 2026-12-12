@@ -32,12 +32,17 @@ namespace {
 const uintptr_t kCamera0 = 0x4e28c0;
 const uintptr_t kGetRegionAtPoint = 0x43b690;
 const uintptr_t kGameMode = 0x4dbc0c;  // 2 = playing
+const uintptr_t kGetLocalPlayerCtrl = 0x40dbe0;  // -> player controller; +0x30 the Slave, its +0x60 position
 const int kCameraFloats = 23, kRegion = 18;
 
 bool g_active = false;
 float g_pos[3], g_yaw = 0, g_pitch = 0;
 float g_startPos[3], g_startYaw = 0, g_startPitch = 0;
 int g_region = 0;
+bool g_orbit = false;
+float g_target[3], g_dist = 100.0f;
+const float kMinDist = 12.0f, kMaxDist = 3000.0f;
+const float kTargetHeight = 30.0f;  // the Slave's position is at its feet; aim at the chest
 float g_saved[kCameraFloats];
 bool g_savedValid = false;
 volatile LONG g_shotRequested = 0;
@@ -64,6 +69,59 @@ void Axes(float fwd[3], float right[3], float up[3]) {
     up[2] = fwd[0] * right[1] - fwd[1] * right[0];
 }
 
+bool Readable(const void* p, size_t n) {
+    MEMORY_BASIC_INFORMATION mbi;
+    return p && VirtualQuery(p, &mbi, sizeof mbi) && mbi.State == MEM_COMMIT &&
+           !(mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) &&
+           (const char*)p + n <= (const char*)mbi.BaseAddress + mbi.RegionSize;
+}
+
+// The local player's Slave position (world x, y, z at its feet).
+bool SlavePosition(float out[3]) {
+    const unsigned char* ctrl = ((const unsigned char*(__cdecl*)())kGetLocalPlayerCtrl)();
+    if (!Readable(ctrl + 0x30, 4)) return false;
+    const unsigned char* obj = *(const unsigned char* const*)(ctrl + 0x30);
+    if (!Readable(obj + 0x60, 12)) return false;
+    memcpy(out, obj + 0x60, 12);
+    return isfinite(out[0]) && isfinite(out[1]) && isfinite(out[2]);
+}
+
+// Orbit: put the camera g_dist away from the target along the current view direction.
+void PlaceOrbitCamera() {
+    float f[3], r[3], u[3];
+    Axes(f, r, u);
+    g_pos[0] = g_target[0] - f[0] * g_dist;
+    g_pos[1] = g_target[1] - f[2] * g_dist;
+    g_pos[2] = g_target[2] - f[1] * g_dist;
+}
+
+void StartOrbit() {
+    float slave[3];
+    if (SlavePosition(slave)) {
+        g_target[0] = slave[0];
+        g_target[1] = slave[1];
+        g_target[2] = slave[2] + kTargetHeight;
+    } else {  // no Slave: circle a point ahead of the camera
+        float f[3], r[3], u[3];
+        Axes(f, r, u);
+        g_target[0] = g_pos[0] + f[0] * 150.0f;
+        g_target[1] = g_pos[1] + f[2] * 150.0f;
+        g_target[2] = g_pos[2] + f[1] * 150.0f;
+    }
+    float d[3] = {g_target[0] - g_pos[0], g_target[1] - g_pos[1], g_target[2] - g_pos[2]};
+    float len = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (len < 1.0f) {  // the camera is on the target: back off along the current view
+        len = 1.0f;
+        d[0] = sinf(g_yaw); d[1] = cosf(g_yaw); d[2] = 0.0f;
+    } else {
+        d[0] /= len; d[1] /= len; d[2] /= len;
+    }
+    g_yaw = atan2f(d[0], d[1]);
+    g_pitch = fminf(fmaxf(asinf(fminf(fmaxf(d[2], -1.0f), 1.0f)), -1.55f), 1.55f);
+    g_dist = fminf(fmaxf(len, kMinDist), kMaxDist);
+    PlaceOrbitCamera();
+}
+
 }  // namespace
 
 bool Available() { return ExeKnown() && *(const int*)kGameMode == 2; }
@@ -80,6 +138,7 @@ void Start() {
     g_startPitch = g_pitch;
     memcpy(&g_region, &c[kRegion], sizeof g_region);
     fov = g_cfg.fov > 0.0f ? g_cfg.fov : kDefaultVFov;
+    g_orbit = false;
     g_active = true;
     Log("photo mode on (camera at %.0f %.0f %.0f)", g_pos[0], g_pos[1], g_pos[2]);
 }
@@ -94,9 +153,25 @@ void Reset() {
     memcpy(g_pos, g_startPos, sizeof g_pos);
     g_yaw = g_startYaw;
     g_pitch = g_startPitch;
+    if (g_orbit) StartOrbit();
 }
 
+void SetOrbit(bool on) {
+    if (on == g_orbit || !g_active) return;
+    g_orbit = on;
+    if (on) StartOrbit();
+}
+
+bool Orbiting() { return g_orbit; }
+
 void Move(float forward, float right, float up) {
+    if (g_orbit) {
+        g_dist = fminf(fmaxf(g_dist - forward, kMinDist), kMaxDist);
+        g_yaw = fmodf(g_yaw - right / g_dist, 6.2831853f);  // sideways is an arc around the target
+        g_target[2] += up;
+        PlaceOrbitCamera();
+        return;
+    }
     float f[3], r[3], u[3];
     Axes(f, r, u);
     // rotation order (x, up, depth) -> world (x, y, z-up)
@@ -108,6 +183,7 @@ void Move(float forward, float right, float up) {
 void Look(float yaw, float pitch) {
     g_yaw = fmodf(g_yaw + yaw, 6.2831853f);
     g_pitch = fminf(fmaxf(g_pitch + pitch, -1.55f), 1.55f);
+    if (g_orbit) PlaceOrbitCamera();
 }
 
 void BeginFrame() {
