@@ -704,9 +704,13 @@ void DrawGamepadTab() {
     Help("Holding the right stick all the way sideways turns faster after a moment, for quick about-turns.");
     Label("Aim assist (hold LT)");
     {
+        ImGui::TextColored(kWarn, "EXPERIMENTAL");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-FLT_MIN);
         const char* n[] = {"Off", "Partial: snap and pull towards the enemy you aim at", "Full: lock on"};
         Combo("##passist", &c.padAssist, n, 3);
-        Help("Hold LT to aim at enemies; brackets show the enemy it is aiming at (red when locked on).\n"
+        Help("EXPERIMENTAL: it may miss some enemies or pick the wrong one.\n"
+             "Hold LT to aim at enemies; brackets show the enemy it is aiming at (red when locked on).\n"
              "Partial: pressing LT snaps to an enemy near the crosshair; while you hold it, aiming slows down "
              "over the enemy and is pulled towards it, but you still do the aiming.\n"
              "Full: locks onto the enemy nearest the crosshair anywhere on screen and keeps it there; flick "
