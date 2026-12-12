@@ -18,6 +18,7 @@ See [Building](README.md#building) in the README. In short:
 ```sh
 ./build.sh            # renderer: build/szmodern.dll (32-bit, llvm-mingw)
 launcher/build.sh     # launchers: AppImage and .exe (embed the renderer built above)
+launcher/build-linux-container.sh  # AppImage for releases (Ubuntu 22.04 container, old glibc)
 ```
 
 ## Where things are

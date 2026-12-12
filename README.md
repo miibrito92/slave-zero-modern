@@ -44,6 +44,12 @@ If the game crashes, the renderer writes `szModern-crash.txt` and `szModern-cras
 folder and the launcher shows where they are. Please open an issue with those two files and
 `szModern.log` attached, plus your Windows edition and GPU.
 
+**"Administrator rights" / error 740 on Windows:** Windows asks for admin rights when
+"Run this program as an administrator" is ticked on `SlaveZero.exe` (Properties → Compatibility).
+The game doesn't need them. Since v0.1.3 the launcher starts the game without that setting (and
+keeps any other compatibility options). Unticking it also works. Running the launcher itself as
+administrator isn't needed.
+
 If the game vanishes and no crash report appears, Windows usually still recorded the crash:
 
 - **Event Viewer** → Windows Logs → Application → the "Application Error" entry (event ID 1000) for
@@ -62,7 +68,12 @@ Requirements: a Linux host with `g++`, SDL3, Python 3, ImageMagick, and
 ```sh
 ./build.sh                 # build/szmodern.dll (32-bit Windows DLL)
 launcher/build.sh          # launcher/build/SlaveZero-Launcher-x86_64.AppImage and SlaveZero-Launcher.exe
+launcher/build-linux-container.sh   # release AppImage, built in Ubuntu 22.04 (docker/podman)
 ```
+
+An AppImage built directly on the host needs the host's glibc version, so a build from a rolling
+distro won't start on Mint, Debian or Ubuntu LTS. Release AppImages are built with
+`build-linux-container.sh`, which only needs glibc 2.35 (Ubuntu 22.04, Mint 21, Debian 12 and newer).
 
 `tools/install.sh` / `tools/uninstall.sh` install the renderer into a game folder without the launcher.
 `tools/make-texture-pack.py "<game dir>"` builds the HD texture pack from the command line (Pillow, NumPy,

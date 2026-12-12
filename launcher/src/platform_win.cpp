@@ -89,23 +89,82 @@ std::vector<Runner> DetectRunners() { return {}; }
 fs::path PrefixForGameDir(const fs::path&) { return {}; }
 bool IsSteamInstall(const fs::path& gameDir) { return PathIsSteamInstall(gameDir); }
 
+// Compatibility layers the user set on the game exe (Properties > Compatibility), e.g. "~ RUNASADMIN WIN98".
+static std::wstring ExeLayers(const std::wstring& exe) {
+    std::wstring all;
+    for (HKEY hive : {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE}) {
+        wchar_t buf[512];
+        DWORD n = sizeof buf;
+        if (RegGetValueW(hive, L"Software\\Microsoft\\Windows NT\\CurrentVersion\\AppCompatFlags\\Layers", exe.c_str(),
+                         RRF_RT_REG_SZ, nullptr, buf, &n) == ERROR_SUCCESS)
+            all += L" " + std::wstring(buf);
+    }
+    return all;
+}
+
+static void WatchGame(HANDLE process) {
+    ++g_games;
+    std::thread([h = process] {  // the launcher hides while the game runs
+        WaitForSingleObject(h, INFINITE);
+        CloseHandle(h);
+        --g_games;
+    }).detach();
+}
+
 bool Launch(const LaunchOptions& o, std::string& err) {
     std::wstring exe = (o.gameDir / "SlaveZero.exe").wstring();
     std::wstring cmd = L"\"" + exe + L"\"";
     STARTUPINFOW si = {sizeof si};
     PROCESS_INFORMATION pi = {};
     SetEnvironmentVariableW(L"SZM_LAUNCHER", L"1");  // the in-game menu can ask us to restart the game
-    if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, o.gameDir.c_str(), &si, &pi)) {
+    auto start = [&] {
+        std::wstring c = cmd;
+        return CreateProcessW(exe.c_str(), c.data(), nullptr, nullptr, FALSE, 0, nullptr, o.gameDir.c_str(), &si, &pi);
+    };
+    BOOL ok = start();
+    if (!ok && GetLastError() == ERROR_ELEVATION_REQUIRED) {
+        // Error 740: Windows wants admin rights for the game, usually because "Run this program as an
+        // administrator" is ticked on SlaveZero.exe (or a built-in compatibility entry asks for it). The
+        // game does not need them, so start it with the same compatibility layers minus that one.
+        std::wstring keep;
+        std::wstring layers = ExeLayers(exe);
+        for (size_t i = 0; i < layers.size();) {
+            size_t j = layers.find(L' ', i);
+            if (j == std::wstring::npos) j = layers.size();
+            std::wstring w = layers.substr(i, j - i);
+            if (!w.empty() && w != L"~" && _wcsicmp(w.c_str(), L"RUNASADMIN") != 0 && keep.find(w) == std::wstring::npos)
+                keep += w + L" ";
+            i = j + 1;
+        }
+        keep += L"RunAsInvoker";
+        SetEnvironmentVariableW(L"__COMPAT_LAYER", keep.c_str());
+        ok = start();
+        SetEnvironmentVariableW(L"__COMPAT_LAYER", nullptr);
+    }
+    if (!ok && GetLastError() == ERROR_ELEVATION_REQUIRED) {
+        // Still refused: let Windows ask for permission (UAC prompt), as double-clicking the exe would.
+        SHELLEXECUTEINFOW sei = {sizeof sei};
+        sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+        sei.lpVerb = L"runas";
+        sei.lpFile = exe.c_str();
+        std::wstring dir = o.gameDir.wstring();
+        sei.lpDirectory = dir.c_str();
+        sei.nShow = SW_SHOWNORMAL;
+        if (ShellExecuteExW(&sei) && sei.hProcess) {
+            WatchGame(sei.hProcess);
+            return true;
+        }
+        err = GetLastError() == ERROR_CANCELLED ? "Windows asked for administrator rights and they were declined"
+                                                : "could not start the game with administrator rights (error " +
+                                                      std::to_string(GetLastError()) + ")";
+        return false;
+    }
+    if (!ok) {
         err = "CreateProcess error " + std::to_string(GetLastError());
         return false;
     }
     CloseHandle(pi.hThread);
-    ++g_games;
-    std::thread([h = pi.hProcess] {  // the launcher hides while the game runs
-        WaitForSingleObject(h, INFINITE);
-        CloseHandle(h);
-        --g_games;
-    }).detach();
+    WatchGame(pi.hProcess);
     return true;
 }
 

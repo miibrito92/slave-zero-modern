@@ -72,7 +72,7 @@ fi
 if [ "$what" = all ] || [ "$what" = windows ]; then
   tc="$(ls -d "$HOME"/.local/opt/sz-tools/llvm-mingw-* | head -1)"
   mkdir -p "$out/windows"
-  printf 'APPICON ICON "%s"\n' "$gen/icon.ico" > "$gen/launcher.rc"
+  printf 'APPICON ICON "%s"\n1 24 "%s"\n' "$gen/icon.ico" "$here/src/launcher.manifest" > "$gen/launcher.rc"
   "$tc/bin/x86_64-w64-mingw32-clang" -O2 -c "$here/third_party/miniz/miniz.c" -o "$out/windows/miniz.o"
   "$tc/bin/x86_64-w64-mingw32-windres" "$gen/launcher.rc" -O coff -o "$out/windows/launcher.res"
   "$tc/bin/x86_64-w64-mingw32-clang++" -O2 -std=c++17 -municode -mwindows -static \
