@@ -36,7 +36,7 @@ float g_rateX = 0, g_rateY = 0;  // look, in the game's turn steps per second
 float g_carryX = 0, g_carryY = 0;
 long g_totalX = 0, g_totalY = 0;  // injected so far (test log)
 LARGE_INTEGER g_freq, g_lastTake;
-char g_status[96] = "No controller found";
+char g_status[128] = "No controller found";
 
 // the game's own mouse settings (szOptions.ini [Settings])
 float g_mouseSens = 0.3f;
@@ -237,7 +237,8 @@ void Update(bool focused, bool blocked, bool frontEnd) {
     Pad p;
     g_connected = g_cfg.padEnabled && ReadPad(&p);
     if (!g_connected) {
-        snprintf(g_status, sizeof g_status, g_cfg.padEnabled ? "No controller found" : "Gamepad play is off");
+        snprintf(g_status, sizeof g_status, g_cfg.padEnabled ? "No controller found (Steam Input set to keyboard?)"
+                                                               : "Gamepad play is off");
         return;
     }
     snprintf(g_status, sizeof g_status, "Controller %d connected", g_pad < 0 ? 1 : g_pad + 1);
