@@ -16,13 +16,19 @@ struct Target {
     float radius;      // the target's angular radius (from its bounding box)
     float dist;
     bool visible;      // nothing in between (Track only; FindTargets returns visible targets)
+    float sx, sy;      // position on screen as tangents from the view centre (x right, y up)
+    const char* name;  // script name
+    unsigned flags, instFlags;
 };
 
 // Enemies in front of the camera within `maxAngle` radians of the crosshair, range and line of
 // sight, nearest to the crosshair first. Returns the count (at most `max`).
-int FindTargets(Target* out, int max, float maxAngle);
+int FindTargets(Target* out, int max, float maxAngle, bool needSight = true);
 // Re-evaluates one target: false when it is gone, destroyed, out of range or behind the camera;
 // `visible` tells whether something is in the way.
 bool Track(const void* ctrl, Target* out);
+
+// Diagnostics: logs every enemy within range (angle, flags, line of sight) to szModern.log.
+void LogEnemies(const char* why);
 
 }  // namespace aim

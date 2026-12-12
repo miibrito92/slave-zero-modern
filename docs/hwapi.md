@@ -207,8 +207,10 @@ sibling]` and the controller itself. Controller `+0x0c` id, `+0x30` instance (po
 `+0x48` flags (1 destroyed; 2 and 4 hidden / not solid: wrecks, inactive objects, helpers),
 `+0x4c` script template whose name is the script DLL's (`zplayer`, `zhyena`, `ztraffic`...).
 `GetBoundingBox` (`0x4062a0`) gives a controller's box; `FUN_00423bd0(from, to)` is the game's
-line-of-sight test (`CastRay` with flags 0x1103), true when nothing is in between. The crosshair is
-at the view centre. `zshrieker` is the message drone that flies next to the Slave, not an enemy.
+line-of-sight test (`CastRay` with flags 0x1103), true when nothing is in between. Enemies waiting
+off-stage stand in map regions the camera cannot see, which the engine does not draw at all:
+`InCameraPVS(GetRegionAtPoint(p))` (`0x40cbf0`, `0x43b690`) is false for them. The controller flags
+do not tell them apart. The crosshair is at the view centre. `zshrieker` is the message drone that flies next to the Slave, not an enemy.
 
 ## Cameras (photo mode)
 

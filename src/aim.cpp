@@ -5,6 +5,8 @@
 
 #include <windows.h>
 #include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <algorithm>
@@ -18,6 +20,8 @@ const uintptr_t kListAll = 0x4e2e58 + 10 * 0x68;  // controller tree with every 
 const uintptr_t kGetCamera = 0x40cac0;            // float* camera matrix (see photo.cpp)
 const uintptr_t kGetBoundingBox = 0x4062a0;       // (ctrl, float[6])
 const uintptr_t kClearLine = 0x423bd0;            // bool (from[3], to[3]): nothing in between
+const uintptr_t kGetRegionAtPoint = 0x43b690;     // region (x, y, z)
+const uintptr_t kInCameraPVS = 0x40cbf0;          // bool (region): a camera can see that region
 const float kRange = 3000.0f;                     // world units (the Slave is ~60 tall)
 // the camera circles the Slave about 80 units back: things this close to it can't be centred
 const float kMinDist = 120.0f;
@@ -115,7 +119,19 @@ bool Evaluate(const View& v, const unsigned char* ctrl, float maxAngle, Target* 
     t->radius = atanf(half / dist);
     t->dist = dist;
     t->ctrl = ctrl;
+    t->sx = x / z;
+    t->sy = y / z;
+    t->name = *(const char* const*)(ctrl + 0x4c);
+    t->flags = *(const unsigned*)(ctrl + 0x48);
+    t->instFlags = *(const unsigned*)(inst + 0xc);
     if (t->angle > maxAngle + t->radius) return false;
+    // the engine only draws the map regions the camera's region can see: an enemy elsewhere is not
+    // on screen even with a clear line (it may be waiting to appear)
+    int region = ((int(__cdecl*)(float, float, float))kGetRegionAtPoint)(centre[0], centre[1], centre[2]);
+    if (region && !((int(__cdecl*)(int))kInCameraPVS)(region)) {
+        t->visible = false;
+        return !needSight;
+    }
     // line of sight from the camera, aimed a little short so the target itself does not block it
     float to[3] = {v.pos[0] + d[0] * 0.92f, v.pos[1] + d[1] * 0.92f, v.pos[2] + d[2] * 0.92f};
     float from[3] = {v.pos[0], v.pos[1], v.pos[2]};
@@ -125,7 +141,7 @@ bool Evaluate(const View& v, const unsigned char* ctrl, float maxAngle, Target* 
 
 }  // namespace
 
-int FindTargets(Target* out, int max, float maxAngle) {
+int FindTargets(Target* out, int max, float maxAngle, bool needSight) {
     if (!ExeKnown() || max <= 0) return 0;
     View v;
     if (!GetView(&v)) return 0;
@@ -136,7 +152,7 @@ int FindTargets(Target* out, int max, float maxAngle) {
         const unsigned char* ctrl = (const unsigned char*)node;
         const unsigned char* tpl = *(const unsigned char* const*)(ctrl + 0x4c);
         Target t;
-        if (tpl && IsEnemyTemplate(tpl) && Evaluate(v, ctrl, maxAngle, &t)) {
+        if (tpl && IsEnemyTemplate(tpl) && Evaluate(v, ctrl, maxAngle, &t, needSight)) {
             if (n < max) out[n++] = t;
             else if (t.angle < out[max - 1].angle) out[max - 1] = t;
             std::sort(out, out + n, [](const Target& a, const Target& b) { return a.angle < b.angle; });
@@ -148,6 +164,41 @@ int FindTargets(Target* out, int max, float maxAngle) {
         node = (const int*)node[2];
     }
     return n;
+}
+
+void LogEnemies(const char* why) {
+    if (!ExeKnown()) return;
+    View v;
+    if (!GetView(&v)) return;
+    int n = 0, shown = 0, visited = 0;
+    const int* head = (const int*)kListAll;
+    const int* node = (const int*)head[1];
+    while (node && visited++ < 8000) {
+        const unsigned char* ctrl = (const unsigned char*)node;
+        const unsigned char* tpl = *(const unsigned char* const*)(ctrl + 0x4c);
+        if (tpl && IsEnemyTemplate(tpl)) {
+            ++n;
+            const unsigned char* inst = *(const unsigned char* const*)(ctrl + 0x30);
+            if (inst) {
+                const float* p = (const float*)(inst + 0x60);
+                float d[3] = {p[0] - v.pos[0], p[1] - v.pos[1], p[2] - v.pos[2]};
+                float dist = sqrtf(Dot(d, d));
+                if (dist < kRange * 1.5f && shown < 40) {
+                    ++shown;
+                    Target t = {};
+                    bool ok = Evaluate(v, ctrl, 3.2f, &t, false);
+                    Log("aim: %-12s flags %08x dist %5.0f  %s yaw %6.1f pitch %5.1f %s", (const char*)tpl,
+                        *(const int*)(ctrl + 0x48), dist, ok ? "valid " : "reject", t.yaw * 57.2958f,
+                        t.pitch * 57.2958f, ok ? (t.visible ? "visible" : "hidden") : "");
+                }
+            }
+        }
+        if (node[1]) { node = (const int*)node[1]; continue; }
+        while (node && node != head && !node[2]) node = (const int*)node[0];
+        if (!node || node == head) break;
+        node = (const int*)node[2];
+    }
+    Log("aim: %s: %d enemies in the level, %d within %.0f units", why, n, shown, kRange * 1.5f);
 }
 
 bool Track(const void* ctrl, Target* out) {

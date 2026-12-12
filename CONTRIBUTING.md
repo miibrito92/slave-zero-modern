@@ -52,7 +52,7 @@ tools/headless-test.sh "1250" 1300 240 "100:1b,300:0d,750:0d,900:0d,1000:25,1100
 ```
 
 Environment switches understood by the renderer (tests only): `SZM_SHOTS` (frames, or `start-end/step`), `SZM_EXIT`, `SZM_KEYS`,
-`SZM_LOGTEX`, `SZM_TEST_RESTART`, `SZM_TEST_APPLY`, `SZM_TEST_CRASH=<frame>`, `SZM_TEST_FOV=<frame>:<vertical degrees>`, `SZM_TEST_PHOTO=<frame>:<forward>:<yaw degrees>[:<up>]` (plus `SZM_TEST_ORBIT=1` to orbit the Slave), `SZM_TEST_PAD="<from>-<to>:<buttons hex>:<lx>:<ly>:<rx>:<ry>:<lt>:<rt>;..."` (a simulated controller; logs where the camera looks), `SZM_TEST_TAB=<tab name>`, `SZM_TEST_ENEMY=<script name>` (treat e.g. `ztraffic` as enemies for aim assist tests). The launcher has `SZL_SHOT`,
+`SZM_LOGTEX`, `SZM_TEST_RESTART`, `SZM_TEST_APPLY`, `SZM_TEST_CRASH=<frame>`, `SZM_TEST_FOV=<frame>:<vertical degrees>`, `SZM_TEST_PHOTO=<frame>:<forward>:<yaw degrees>[:<up>]` (plus `SZM_TEST_ORBIT=1` to orbit the Slave), `SZM_TEST_PAD="<from>-<to>:<buttons hex>:<lx>:<ly>:<rx>:<ry>:<lt>:<rt>;..."` (a simulated controller; logs where the camera looks), `SZM_TEST_TAB=<tab name>`, `SZM_TEST_ENEMY=<script name>` (treat e.g. `ztraffic` as enemies for aim assist tests), `SZM_TEST_TELEPORT=<frame>:<x>:<y>:<z>` (Mission 1 enemies are near `1000:-1900:300`), `SZM_AIM_DEBUG` (labels every enemy candidate on screen), `SZM_AIM_LOG` (logs the enemies around when LT is pressed; also useful from players). The launcher has `SZL_SHOT`,
 `SZL_TAB`, `SZL_SCALE`, `SZL_REPORT`, `SZL_AUTOPLAY` and `SZL_CRASHDLG`. Tests rewrite `szModern.ini` in the game folder, so back it up first.
 
 `szModern.log` next to the game records what the renderer did; please attach it to bug reports.

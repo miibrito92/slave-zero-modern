@@ -25,6 +25,7 @@
 #include "config.h"
 #include "photo.h"
 #include "gamepad.h"
+#include "aim.h"
 #include "fonts.h"  // generated: kFontExo2 / kFontOrbitron
 #include "imgui.h"
 #include "imgui_impl_dx11.h"
@@ -703,12 +704,14 @@ void DrawGamepadTab() {
     Help("Holding the right stick all the way sideways turns faster after a moment, for quick about-turns.");
     Label("Aim assist (hold LT)");
     {
-        const char* n[] = {"Off", "Partial: slow down and pull towards targets", "Full: lock on"};
+        const char* n[] = {"Off", "Partial: snap and pull towards the enemy you aim at", "Full: lock on"};
         Combo("##passist", &c.padAssist, n, 3);
-        Help("Hold LT to aim at enemies. Partial: aiming slows down over an enemy and is gently pulled "
-             "towards it; you still do the aiming. Full: locks onto the enemy nearest the crosshair and keeps "
-             "it there while LT is held; flick the right stick to switch to the next enemy on that side. "
-             "Only enemies in front of you and in plain view count.");
+        Help("Hold LT to aim at enemies; brackets show the enemy it is aiming at (red when locked on).\n"
+             "Partial: pressing LT snaps to an enemy near the crosshair; while you hold it, aiming slows down "
+             "over the enemy and is pulled towards it, but you still do the aiming.\n"
+             "Full: locks onto the enemy nearest the crosshair anywhere on screen and keeps it there; flick "
+             "the right stick to switch to the next enemy on that side. When it is destroyed the lock moves on.\n"
+             "Only enemies in plain view count.");
     }
     Label("Invert up / down");
     Check("##pinv", &c.padInvertY);
@@ -1055,6 +1058,23 @@ void DrawPhotoUi(int outW, int outH) {
     ImGui::End();
 }
 
+// Corner brackets around the aim assist target (green; red when locked on).
+void DrawAimMarker(int outW, int outH, float sx, float sy, float size, bool locked) {
+    float vHalf = (g_cfg.fov > 0.0f ? g_cfg.fov : kDefaultVFov) * 0.5f * kPi / 180.0f;
+    float focal = outH * 0.5f / tanf(vHalf);
+    ImVec2 c(outW * 0.5f + sx * focal, outH * 0.5f - sy * focal);
+    float r = std::max(size * focal * 1.15f, 18.0f * g_scale);
+    float len = r * 0.45f, th = 2.5f * g_scale;
+    ImU32 col = locked ? IM_COL32(235, 70, 55, 230) : IM_COL32(120, 230, 90, 200);
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    for (int i = 0; i < 4; ++i) {
+        float dx = (i & 1) ? 1.0f : -1.0f, dy = (i & 2) ? 1.0f : -1.0f;
+        ImVec2 corner(c.x + dx * r, c.y + dy * r);
+        dl->AddLine(corner, ImVec2(corner.x - dx * len, corner.y), col, th);
+        dl->AddLine(corner, ImVec2(corner.x, corner.y - dy * len), col, th);
+    }
+}
+
 void DrawPanel(int outW, int outH, float* gamma, bool inMenu) {
     ImGuiIO& io = ImGui::GetIO();
     ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, 150));
@@ -1335,13 +1355,34 @@ void Render(ID3D11RenderTargetView* rtv, int outW, int outH, float* gamma, bool 
         photoMode = photo::Active();
     }
     bool hint = g_cfg.overlayHint && !g_open && !photoMode && since > 1.0 && since < 9.0;
-    if (!g_open && !hint && !photoMode) return;
+    float mx, my, msize;
+    bool mlocked;
+    bool marker = !g_open && !photoMode && gamepad::AimMarker(&mx, &my, &msize, &mlocked);
+    static int aimDebug = -1;  // SZM_AIM_DEBUG: label every enemy candidate on screen
+    if (aimDebug < 0) aimDebug = GetEnvironmentVariableA("SZM_AIM_DEBUG", nullptr, 0) ? 1 : 0;
+    if (!g_open && !hint && !photoMode && !marker && !aimDebug) return;
 
     g_changed = false;
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
     ImGui::GetIO().MouseDrawCursor = g_open || (photoMode && g_photoPanel && !g_looking);
+    if (marker) DrawAimMarker(outW, outH, mx, my, msize, mlocked);
+    if (aimDebug && !g_open && !photoMode) {
+        aim::Target list[48];
+        int n = aim::FindTargets(list, 48, 1.4f, false);
+        float vHalf = (g_cfg.fov > 0.0f ? g_cfg.fov : kDefaultVFov) * 0.5f * kPi / 180.0f;
+        float focal = outH * 0.5f / tanf(vHalf);
+        for (int i = 0; i < n; ++i) {
+            ImVec2 c(outW * 0.5f + list[i].sx * focal, outH * 0.5f - list[i].sy * focal);
+            char label[96];
+            snprintf(label, sizeof label, "%s %x/%x %s %.0f", list[i].name, list[i].flags, list[i].instFlags,
+                     list[i].visible ? "vis" : "hid", list[i].dist);
+            ImU32 col = list[i].visible ? IM_COL32(120, 255, 120, 255) : IM_COL32(255, 200, 80, 255);
+            ImGui::GetForegroundDrawList()->AddCircle(c, 10.0f * g_scale, col, 0, 2.0f);
+            ImGui::GetForegroundDrawList()->AddText(ImVec2(c.x + 12 * g_scale, c.y - 10 * g_scale), col, label);
+        }
+    }
     if (g_open) DrawPanel(outW, outH, gamma, inMenu);
     else if (photo::Active()) DrawPhotoUi(outW, outH);
     else DrawHint(outW, outH);

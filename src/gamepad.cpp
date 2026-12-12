@@ -42,7 +42,7 @@ char g_status[128] = "No controller found";
 // aim assist (LT held)
 const void* g_lock = nullptr;  // full assist: the locked target
 aim::Target g_aimTarget;
-bool g_aimHave = false;
+bool g_aimHave = false, g_aimLocked = false;
 
 // the game's own mouse settings (szOptions.ini [Settings])
 float g_mouseSens = 0.3f;
@@ -171,30 +171,65 @@ bool TestPad(Pad* out) {
 // Aim assist while LT is held. Partial: aiming slows down over the target nearest the crosshair
 // and is pulled gently towards it. Full: locks onto that target and keeps the crosshair on it; a
 // flick of the right stick switches to the next target on that side. Rates are radians per second.
+// The view's half angles (radians) in play, from the field of view setting.
+void HalfFov(float* h, float* v) {
+    float vfov = (g_cfg.fov > 0.0f ? g_cfg.fov : kDefaultVFov) * kPi / 180.0f;
+    *v = vfov * 0.5f;
+    *h = atanf(tanf(*v) * 4.0f / 3.0f * WideFactor());
+}
+
+// The target nearest the crosshair among those on screen (within `maxAngle` of the crosshair).
+bool BestOnScreen(float maxAngle, aim::Target* out) {
+    float h, v;
+    HalfFov(&h, &v);
+    aim::Target list[16];
+    int n = aim::FindTargets(list, 16, std::min(maxAngle, h));
+    for (int i = 0; i < n; ++i)
+        if (fabsf(list[i].yaw) < h * 0.95f && fabsf(list[i].pitch) < v * 0.95f) {
+            *out = list[i];
+            return true;
+        }
+    return false;
+}
+
+// Aim assist while LT is held. Partial: pressing LT snaps towards the enemy nearest the crosshair
+// (within 25 degrees); while held, aiming slows down over it and is pulled towards it. Full: locks
+// onto the enemy nearest the crosshair anywhere on screen and keeps the crosshair on it; a flick of
+// the right stick switches to the next target on that side. Rates are radians per second.
 void AimAssist(const Pad& p, float rx, bool held, float dt, float* yaw, float* pitch) {
     static bool wasHeld = false, flicked = false;
-    g_aimHave = false;
+    static float heldTime = 0;
     if (!held || g_cfg.padAssist <= 0) {
         g_lock = nullptr;
         wasHeld = false;
         return;
     }
+    heldTime = wasHeld ? heldTime + dt : 0.0f;
     const float deg = kPi / 180.0f;
     aim::Target t;
+    static int logOn = -1;
+    if (logOn < 0) logOn = GetEnvironmentVariableA("SZM_AIM_LOG", nullptr, 0) ? 1 : 0;
+    if (logOn && !wasHeld) aim::LogEnemies("LT pressed");
+    auto follow = [&](float gain, float maxYaw, float maxPitch) {
+        *yaw += std::min(std::max(t.yaw * gain, -maxYaw), maxYaw);
+        *pitch += std::min(std::max(t.pitch * gain, -maxPitch), maxPitch);
+    };
     if (g_cfg.padAssist >= 2) {
         // a locked target stays locked while briefly hidden (something passing in front)
         static float hidden = 0;
         bool have = g_lock && aim::Track(g_lock, &t);
         hidden = (have && !t.visible) ? hidden + dt : 0.0f;
         if (hidden > 0.6f) have = false;
-        if (!wasHeld || !have) {  // acquire: the enemy nearest the crosshair within 30 degrees
-            g_lock = aim::FindTargets(&t, 1, 30.0f * deg) ? t.ctrl : nullptr;
-            have = g_lock != nullptr;
+        if (!wasHeld || !have) {  // acquire: the enemy nearest the crosshair, anywhere on screen
+            have = BestOnScreen(kPi, &t);
+            g_lock = have ? t.ctrl : nullptr;
         }
         // flick: the nearest other target on that side
         if (have && !flicked && fabsf(p.rx) > 0.85f) {
+            float h, v;
+            HalfFov(&h, &v);
             aim::Target list[16];
-            int n = aim::FindTargets(list, 16, 60.0f * deg);
+            int n = aim::FindTargets(list, 16, h * 1.5f);
             const aim::Target* best = nullptr;
             for (int i = 0; i < n; ++i)
                 if (list[i].ctrl != g_lock && (list[i].yaw - t.yaw) * p.rx > 0 &&
@@ -206,17 +241,21 @@ void AimAssist(const Pad& p, float rx, bool held, float dt, float* yaw, float* p
         if (fabsf(p.rx) < 0.4f) flicked = false;
         if (have) {
             // follow the target; the stick still nudges (for aiming at a part of a big target)
-            *yaw = *yaw * 0.25f + std::min(std::max(t.yaw * 10.0f, -6.0f), 6.0f);
-            *pitch = *pitch * 0.25f + std::min(std::max(t.pitch * 10.0f, -4.0f), 4.0f);
+            *yaw *= 0.25f;
+            *pitch *= 0.25f;
+            follow(10.0f, 6.0f, 4.0f);
             g_aimTarget = t;
             g_aimHave = true;
+            g_aimLocked = true;
         }
-    } else if (aim::FindTargets(&t, 1, 12.0f * deg)) {
-        // slow down over the target, and pull gently towards it
-        if (t.angle < t.radius * 1.5f + 1.5f * deg) { *yaw *= 0.45f; *pitch *= 0.45f; }
-        float pull = 2.5f * std::min(1.0f, 0.3f + fabsf(rx));  // stronger while turning
-        *yaw += std::min(std::max(t.yaw * pull, -0.9f), 0.9f);
-        *pitch += std::min(std::max(t.pitch * pull, -0.6f), 0.6f);
+    } else if (BestOnScreen((heldTime < 0.3f ? 25.0f : 15.0f) * deg, &t)) {
+        if (heldTime < 0.3f) {
+            follow(9.0f, 5.0f, 3.5f);  // the snap when LT is pressed
+        } else {
+            // slow down over the target, and pull towards it (more while turning)
+            if (t.angle < t.radius * 1.5f + 2.0f * deg) { *yaw *= 0.4f; *pitch *= 0.4f; }
+            follow(4.0f * std::min(1.0f, 0.5f + fabsf(rx)), 1.5f, 1.0f);
+        }
         g_aimTarget = t;
         g_aimHave = true;
     }
@@ -294,6 +333,7 @@ void Update(bool focused, bool blocked, bool frontEnd) {
     ++g_frame;
 
     memset(g_keys, 0, sizeof g_keys);
+    g_aimHave = g_aimLocked = false;
     g_rateX = g_rateY = 0;
     Pad p;
     g_connected = g_cfg.padEnabled && ReadPad(&p);
@@ -374,6 +414,19 @@ void Update(bool focused, bool blocked, bool frontEnd) {
     bool downLooksDown = g_mouseInvert != (g_cfg.padInvertY != 0);
     g_rateY = (downLooksDown ? -pitch : pitch) / kRadPerStep;
 
+    // tests: SZM_TEST_TELEPORT=<frame>:<x>:<y>:<z> moves the player's Slave there
+    static int tpFrame = -1;
+    static float tp[3];
+    if (tpFrame < 0) {
+        char env[96];
+        tpFrame = GetEnvironmentVariableA("SZM_TEST_TELEPORT", env, sizeof env) &&
+                          sscanf(env, "%d:%f:%f:%f", &tpFrame, &tp[0], &tp[1], &tp[2]) == 4 ? tpFrame : 0;
+    }
+    if (tpFrame > 0 && g_frame == tpFrame && ExeKnown()) {
+        void* ctrl = ((void*(__cdecl*)())0x40dbe0)();  // GetLocalPlayerCtrl
+        if (ctrl) ((void(__cdecl*)(void*, float*))0x4044e0)(ctrl, tp);  // SetPosition
+        Log("test: teleported to %.0f %.0f %.0f", tp[0], tp[1], tp[2]);
+    }
     // tests: log where the camera looks
     if (g_testCount > 0 && g_frame % 30 == 0 && ExeKnown()) {
         const float* c = ((const float*(__cdecl*)())kGetCamera)();
@@ -416,5 +469,14 @@ void TakeMouse(long* dx, long* dy) {
 }
 
 const char* Status() { return g_status; }
+
+bool AimMarker(float* sx, float* sy, float* size, bool* locked) {
+    if (!g_aimHave) return false;
+    *sx = g_aimTarget.sx;
+    *sy = g_aimTarget.sy;
+    *size = tanf(g_aimTarget.radius);
+    *locked = g_aimLocked;
+    return true;
+}
 
 }  // namespace gamepad

@@ -16,5 +16,7 @@ bool MouseButton(int i);                   // 0 left, 1 right, 2 middle
 void TakeMouse(long* dx, long* dy);        // look movement since the previous call, in mouse counts
 void ReloadBindings();                     // re-read szOptions.ini (key bindings, mouse sensitivity)
 const char* Status();                      // one line for the settings panel
+// The aim assist target this frame: screen position and size as tangents from the view centre.
+bool AimMarker(float* sx, float* sy, float* size, bool* locked);
 
 }  // namespace gamepad
