@@ -139,6 +139,8 @@ void App::LoadSettings() {
     s_.frameLimit = m.GetInt("Display", "FrameLimit", d.frameLimit);
     s_.widescreen = m.GetInt("Display", "Widescreen", 1) != 0;
     s_.hudEdges = m.GetInt("Display", "HudAtEdges", 0) != 0;
+    s_.fov = m.GetFloat("Display", "FOV", 0.0f);
+    if (s_.fov > 0.0f) s_.fov = std::clamp(s_.fov, kMinVFov, kMaxVFov);
     s_.menus4x3 = m.GetInt("Display", "MenusIn4x3", 1) != 0;
     s_.msaa = m.GetInt("Quality", "MSAA", d.msaa);
     s_.startDirectly = m.GetInt("Launcher", "StartDirectly", 0) != 0;
@@ -217,6 +219,7 @@ bool App::SaveSettings() {
         m.SetInt("Display", "FrameLimit", s_.frameLimit);
         m.SetInt("Display", "Widescreen", s_.widescreen);
         m.SetInt("Display", "HudAtEdges", s_.hudEdges);
+        m.SetFloat("Display", "FOV", s_.fov, 0);
         m.SetInt("Display", "MenusIn4x3", s_.menus4x3);
         m.SetInt("Quality", "MSAA", s_.msaa);
         m.SetFloat("Quality", "RenderScale", s_.renderScale, 3);
@@ -678,6 +681,32 @@ void App::DrawDisplayTab() {
     int wide = s_.widescreen ? 0 : 1;
     const char* aspects[] = {"Widescreen  (wider field of view, Hor+)", "Original 4:3  (black side bars)"};
     if (ImGui::Combo("##aspect", &wide, aspects, 2)) { s_.widescreen = wide == 0; dirty_ = true; }
+    Label("Field of view");
+    {
+        // Shown as the horizontal angle on the game's screen, stored as a vertical angle.
+        const float pi = 3.14159265f;
+        int ow = s_.windowed ? s_.winW : display_.width, oh = s_.windowed ? s_.winH : display_.height;
+        const float aspect = (s_.widescreen && oh > 0) ? std::clamp((float)ow / oh, 4.0f / 3.0f, 4.0f) : 4.0f / 3.0f;
+        auto toH = [&](float v) { return 2.0f * std::atan(std::tan(v * 0.5f * pi / 180.0f) * aspect) * 180.0f / pi; };
+        auto toV = [&](float h) { return 2.0f * std::atan(std::tan(h * 0.5f * pi / 180.0f) / aspect) * 180.0f / pi; };
+        float h = toH(s_.fov > 0.0f ? s_.fov : kDefaultVFov);
+        float bw = ImGui::CalcTextSize("Default").x + ImGui::GetStyle().FramePadding.x * 2;
+        float qw = ImGui::CalcTextSize("(?)").x;  // Help() marker after the slider
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - bw - qw - 2 * ImGui::GetStyle().ItemSpacing.x);
+        const char* fmt = s_.fov > 0.0f ? "%.0f\xc2\xb0" : "%.0f\xc2\xb0  (original)";
+        if (ImGui::SliderFloat("##fov", &h, toH(kMinVFov), toH(kMaxVFov), fmt)) {
+            float v = toV(std::floor(h + 0.5f));
+            s_.fov = std::fabs(v - kDefaultVFov) < 0.3f ? 0.0f : v;
+            dirty_ = true;
+        }
+        Help("How much of the world you see horizontally during play. Wider shows more around the Slave; "
+             "narrower looks closer. The original is 90 degrees at 4:3. Menus always use the original view. "
+             "Also adjustable in game (F10).");
+        ImGui::SameLine();
+        ImGui::BeginDisabled(s_.fov <= 0.0f);
+        if (ImGui::Button("Default")) { s_.fov = 0.0f; dirty_ = true; }
+        ImGui::EndDisabled();
+    }
     ImGui::BeginDisabled(!s_.widescreen);
     Label("HUD position");
     int hud = s_.hudEdges ? 1 : 0;

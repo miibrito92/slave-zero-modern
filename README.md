@@ -15,6 +15,7 @@ No game files are included: you need your own copy of the game.
   - 32-bit true-colour textures, sharpening, gamma, frame limiter, borderless or windowed
   - screen filters: scanlines, CRT (aperture grille), curved CRT, retro 640x480 pixels, VHS — F9 cycles in game
   - widescreen polish: 4:3 menus/intro, optional HUD at the screen edges
+  - field of view slider (launcher and in game), live; the game's menus keep the original view
   - optional HD texture pack: the game's own textures upscaled 4x with Real-ESRGAN, plus per-pixel
     lighting for the player mech from the height maps the game ships (its original bump-mapping assets)
   - in-game settings menu: **F10** (configurable) or Back + Start on a gamepad. Mouse, keyboard and

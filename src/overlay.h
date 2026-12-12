@@ -9,7 +9,7 @@ struct ID3D11DeviceContext;
 struct ID3D11RenderTargetView;
 
 namespace overlay {
-enum Apply : unsigned { ApplyTargets = 1, ApplySamplers = 2 };
+enum Apply : unsigned { ApplyTargets = 1, ApplySamplers = 2, ApplyFov = 4 };
 
 void Init(HWND hwnd, ID3D11Device* dev, ID3D11DeviceContext* ctx, int outH);
 void Shutdown();

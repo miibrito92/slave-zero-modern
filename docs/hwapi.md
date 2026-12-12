@@ -153,6 +153,12 @@ k = (aspect / (4/3)). Focal length and centre stay unchanged, so the engine stil
 640x480 screen (HUD, crosshair, `cam2ScreenCoord`), and the renderer maps that 640x480 to the
 centre 4:3 of a wider scene. Full-screen blits (x≈0, w≈1) are stretched to the whole width.
 
+Field of view: `persp+0x1c` is the half-angle input (always set to π/4 before the call). The wrapper
+scales its tangent for the duration of the call, so focal length, clip terms and the HUD's projection
+follow. The game's menus are 3D geometry seen through the same camera, so the custom angle is only
+used while `[0x4dbc0c]` (the value behind the exported `MenuModeActive`: 1 loading, 2 playing,
+3 menu) is 2. On a change the renderer re-runs the setup on `rc+8` and `FUN_0040cb70` (frustum planes).
+
 ## True colour
 
 With `CanUseTrueColor` = 1 and `Use True Color Textures=1`, the engine skips its 32→16-bit

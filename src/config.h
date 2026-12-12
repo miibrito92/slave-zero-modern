@@ -9,6 +9,7 @@ struct Config {
     int widescreen = 1;  // hor+ widescreen (patches the engine's frustum width in memory)
     int hudEdges = 0;    // widescreen: move corner HUD elements to the screen edges
     int menuPillarbox = 1;  // widescreen: show menus/intro as 4:3
+    float fov = 0.0f;    // vertical field of view in degrees; 0 = original (73.7, i.e. 90 horizontal at 4:3)
     int trueColor = 1;   // ask the engine for 32-bit source textures
     int texturePack = 1; // load szmodern/textures/<name>.png replacements when present
     int normalMaps = 1;  // per-pixel lighting where the pack has <name>_n.png
@@ -43,3 +44,10 @@ extern char g_gameDir[260];
 extern char g_dllPath[260];
 void Log(const char* fmt, ...);
 void SaveConfig();  // writes the user-facing settings back to szModern.ini
+
+// Field of view. The engine's default is a 45 degree half-angle across the 4:3 width.
+constexpr float kPi = 3.14159265f;
+constexpr float kDefaultVFov = 73.7398f;  // 2 * atan(0.75), degrees
+constexpr float kMinVFov = 50.0f, kMaxVFov = 100.0f;
+float WideFactor();   // horizontal widening relative to 4:3 (1 = not widescreen)
+void ApplyFov();      // re-runs the engine's perspective setup after g_cfg.fov changed

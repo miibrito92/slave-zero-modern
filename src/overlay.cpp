@@ -479,6 +479,31 @@ void DrawDisplay() {
         if (Combo("##aspect", &v, n, 2)) c.widescreen = v == 0;
         Help("Widescreen shows more to the left and right (Hor+). 4:3 is the original view with black bars.");
     }
+    Label("Field of view");
+    {
+        // Shown as the horizontal angle on this screen, stored as a vertical angle (aspect-independent).
+        const float aspect = 4.0f / 3.0f * WideFactor();
+        auto toH = [&](float v) { return 2.0f * atanf(tanf(v * 0.5f * kPi / 180.0f) * aspect) * 180.0f / kPi; };
+        auto toV = [&](float h) { return 2.0f * atanf(tanf(h * 0.5f * kPi / 180.0f) / aspect) * 180.0f / kPi; };
+        float vfov = c.fov > 0.0f ? c.fov : kDefaultVFov;
+        float h = toH(vfov);
+        float bw = ImGui::CalcTextSize("Default").x + ImGui::GetStyle().FramePadding.x * 2;
+        ImGui::SetNextItemWidth(-(bw + ImGui::GetStyle().ItemSpacing.x));
+        const char* fmt = c.fov > 0.0f ? "%.0f\xc2\xb0" : "%.0f\xc2\xb0  (original)";
+        if (ImGui::SliderFloat("##fov", &h, toH(kMinVFov), toH(kMaxVFov), fmt)) {
+            float v = toV(floorf(h + 0.5f));
+            c.fov = fabsf(v - kDefaultVFov) < 0.3f ? 0.0f : v;
+            g_changed = true;
+            g_apply |= ApplyFov;
+        }
+        Help("How much of the world you see horizontally. Wider shows more around the Slave; narrower looks "
+             "closer. The original is 90 degrees at 4:3. Takes effect immediately.");
+        ImGui::SameLine();
+        ImGui::BeginDisabled(c.fov <= 0.0f);
+        if (ImGui::Button("Default")) { c.fov = 0.0f; g_changed = true; g_apply |= ApplyFov; }
+        Help("Back to the game's original field of view.");
+        ImGui::EndDisabled();
+    }
     ImGui::BeginDisabled(!c.widescreen);
     Label("HUD position");
     {
@@ -837,7 +862,18 @@ void Render(ID3D11RenderTargetView* rtv, int outW, int outH, float* gamma, bool 
         char env[16];
         applyFrame = GetEnvironmentVariableA("SZM_TEST_APPLY", env, sizeof env) ? atoi(env) : 0;
     }
+    static int fovFrame = -1;  // tests: SZM_TEST_FOV=<frame>:<vertical degrees> changes the field of view live
+    static float fovValue = 0.0f;
+    if (fovFrame < 0) {
+        char env[32];
+        fovFrame = GetEnvironmentVariableA("SZM_TEST_FOV", env, sizeof env) ? atoi(env) : 0;
+        if (const char* colon = strchr(env, ':'); fovFrame > 0 && colon) fovValue = (float)atof(colon + 1);
+    }
     ++frameNo;
+    if (fovFrame > 0 && frameNo == fovFrame) {
+        g_cfg.fov = fovValue;
+        g_apply |= ApplyFov;
+    }
     if (testFrame > 0 && frameNo == testFrame) RestartGame();
     if (applyFrame > 0 && frameNo == applyFrame) {
         g_cfg.msaa = 2;

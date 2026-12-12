@@ -74,6 +74,8 @@ static void LoadConfig() {
     c.height = GetPrivateProfileIntA("Display", "Height", c.height, path);
     c.vsync = GetPrivateProfileIntA("Display", "VSync", c.vsync, path);
     c.widescreen = GetPrivateProfileIntA("Display", "Widescreen", c.widescreen, path);
+    c.fov = IniFloat(path, "Display", "FOV", c.fov);
+    if (c.fov > 0.0f) c.fov = std::min(std::max(c.fov, kMinVFov), kMaxVFov);
     c.hudEdges = GetPrivateProfileIntA("Display", "HudAtEdges", c.hudEdges, path);
     c.menuPillarbox = GetPrivateProfileIntA("Display", "MenusIn4x3", c.menuPillarbox, path);
     c.trueColor = GetPrivateProfileIntA("Quality", "TrueColor", c.trueColor, path);
@@ -131,6 +133,7 @@ void SaveConfig() {
     IniPut(path, "Display", "VSync", "%.0f", c.vsync);
     IniPut(path, "Display", "FrameLimit", "%.0f", c.frameLimit);
     IniPut(path, "Display", "Widescreen", "%.0f", c.widescreen);
+    IniPut(path, "Display", "FOV", "%.0f", c.fov);
     IniPut(path, "Display", "HudAtEdges", "%.0f", c.hudEdges);
     IniPut(path, "Display", "MenusIn4x3", "%.0f", c.menuPillarbox);
     IniPut(path, "Quality", "MSAA", "%.0f", c.msaa);
@@ -172,19 +175,38 @@ static void UpdateLevelState() {
 
 typedef void(__cdecl* SetupPerspFn)(int* persp);
 static const uintptr_t kSetupPersp = 0x40c750;
+// Field of view the perspective is currently built with (0 = original). The custom value only
+// applies in gameplay: the game's menus are 3D geometry seen through the same camera and would
+// shrink or grow with it. [0x4dbc0c] is the exe's game mode (MenuModeActive: 3 = menu,
+// 2 = playing, 1 = loading).
+static float g_fovActive = 0.0f;
+static const uintptr_t kGameMode = 0x4dbc0c;
 static const uintptr_t kSetupPerspCalls[] = {0x40c947, 0x435283, 0x438078, 0x43939f};
 
 // Wraps the engine's perspective setup (FUN_0040c750): run it, then widen the
 // left/right frustum extents (persp+0x44/+0x48) so geometry beyond the 4:3 edges
 // survives culling and clipping. Focal length and centre (used by the HUD) are untouched.
+// A custom field of view scales the half-angle input (persp+0x1c, normally pi/4) for the
+// duration of the call, so focal length, clip terms and the HUD's projection all follow it.
 static void __cdecl SetupPerspWide(int* persp) {
-    ((SetupPerspFn)kSetupPersp)(persp);
     float* p = (float*)persp;
+    const float angle = p[7];
+    if (g_fovActive > 0.0f) {
+        const float s = tanf(g_fovActive * 0.5f * 3.14159265f / 180.0f) / tanf(kDefaultVFov * 0.5f * 3.14159265f / 180.0f);
+        p[7] = atanf(tanf(angle) * s);
+    }
+    ((SetupPerspFn)kSetupPersp)(persp);
+    p[7] = angle;
     p[0x0d] /= g_wideK;  // +0x34 focal / left extent   (used by the world clippers)
     p[0x0e] /= g_wideK;  // +0x38 focal / right extent
     p[0x11] *= g_wideK;  // +0x44 left extent / focal   (outcodes, frustum planes)
     p[0x12] *= g_wideK;  // +0x48 right extent / focal
 }
+
+float WideFactor() { return g_wideK; }
+
+static bool g_perspHooked = false;
+static const uintptr_t kBuildFrustum = 0x40cb70;  // FUN_0040cb70: frustum planes from the perspective
 
 static bool InstallWidescreenHook() {
     static const uint8_t kProlog[] = {0x8b, 0x4c, 0x24, 0x04, 0x83, 0xec, 0x08, 0xdb, 0x01};
@@ -203,6 +225,7 @@ static bool InstallWidescreenHook() {
         VirtualProtect((void*)site, 5, old, &old);
     }
     FlushInstructionCache(GetCurrentProcess(), nullptr, 0);
+    g_perspHooked = true;
     return true;
 }
 
@@ -1082,13 +1105,29 @@ EXPORT int hwAPI_EnumerateDisplayModes(uint8_t* modes, int* count) {
     return 1;
 }
 
+// Field of view changed in the overlay: rebuild the perspective and the frustum planes.
+// Called every frame (and when the overlay changes the setting): switches between the custom
+// and the original field of view as the game enters and leaves gameplay.
+void ApplyFov() {
+    if (!g_perspHooked || !R) return;
+    const float want = (g_cfg.fov > 0.0f && *(const int*)kGameMode == 2) ? g_cfg.fov : 0.0f;
+    if (want == g_fovActive) return;
+    int* persp = F<int*>(R->rc, rc::Persp);
+    if (!persp) return;
+    g_fovActive = want;
+    SetupPerspWide(persp);
+    ((void(__cdecl*)())kBuildFrustum)();
+    Log("field of view now %.1f degrees vertical", want > 0.0f ? want : kDefaultVFov);
+}
+
 EXPORT int hwAPI_StartUp(void* rcp) {
     if (g_cfg.log && !g_log) {
         char path[MAX_PATH];
         snprintf(path, sizeof path, "%s\\szModern.log", g_gameDir);
         g_log = fopen(path, "w");
     }
-    Log("Slave Zero modern renderer starting (%s), widescreen factor %.3f", g_dllName, g_wideK);
+    Log("Slave Zero modern renderer starting (%s), widescreen factor %.3f, fov %.1f", g_dllName, g_wideK,
+        g_cfg.fov > 0.0f ? g_cfg.fov : kDefaultVFov);
     crash::LogSystemInfo();
     crash::Install();  // again: the game may have set its own filter since the DLL loaded
     void* o = F<void*>(rcp, rc::Opt);
@@ -1513,6 +1552,7 @@ EXPORT int hwAPI_ShowViewSurface(void* rcp) {
         }
     }
     crash::NoteFrame(R->frame);
+    ApplyFov();
     if (g_testCrashFrame > 0 && R->frame >= (uint64_t)g_testCrashFrame) {
         Log("SZM_TEST_CRASH reached, crashing on purpose");
         *(volatile int*)(uintptr_t)0x10 = 1;
@@ -1711,14 +1751,17 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
         LoadConfig();
         crash::Install();
         if (const char* e = getenv("SZM_TEST_CRASH")) g_testCrashFrame = atoi(e);
-        if (g_cfg.widescreen) {
+        // The perspective hook also carries the field of view, so it is installed even in 4:3
+        // (with k = 1 and the default FOV it changes nothing).
+        bool hooked = InstallWidescreenHook();
+        if (hooked && g_cfg.widescreen) {
             int w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN);
             if (g_cfg.windowed) {
                 w = g_cfg.width > 0 ? g_cfg.width : 1920;
                 h = g_cfg.height > 0 ? g_cfg.height : 1080;
             }
             float k = (h > 0) ? ((float)w / h) / (4.0f / 3.0f) : 1.0f;
-            if (k > 1.001f && InstallWidescreenHook()) g_wideK = std::min(k, 3.0f);
+            if (k > 1.001f) g_wideK = std::min(k, 3.0f);
         }
     }
     if (reason == DLL_PROCESS_DETACH) {

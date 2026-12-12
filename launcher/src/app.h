@@ -9,6 +9,9 @@
 
 struct ImFont;
 
+// Field of view limits (vertical degrees), matching the renderer's src/config.h.
+constexpr float kDefaultVFov = 73.7398f, kMinVFov = 50.0f, kMaxVFov = 100.0f;
+
 struct Settings {
     // renderer (szModern.ini)
     int renderer = 0;  // 0 modern (szmodern.dll), 1 classic Glide (nGlide)
@@ -17,6 +20,7 @@ struct Settings {
     float renderScale = 1.0f;
     bool widescreen = true;
     bool hudEdges = false;
+    float fov = 0.0f;  // vertical field of view in degrees, 0 = original (szModern.ini [Display] FOV)
     bool menus4x3 = true;
     bool vsync = true;
     int frameLimit = 0;
