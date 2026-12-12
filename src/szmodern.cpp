@@ -23,6 +23,7 @@
 #include "engine.h"
 #include "overlay.h"
 #include "crash.h"
+#include "photo.h"
 #include "shaders.h"
 
 #define STB_IMAGE_IMPLEMENTATION
@@ -204,6 +205,7 @@ static void __cdecl SetupPerspWide(int* persp) {
 }
 
 float WideFactor() { return g_wideK; }
+bool ExeKnown() { return g_exeKnown; }
 
 static bool g_perspHooked = false;
 static const uintptr_t kBuildFrustum = 0x40cb70;  // FUN_0040cb70: frustum planes from the perspective
@@ -1110,7 +1112,8 @@ EXPORT int hwAPI_EnumerateDisplayModes(uint8_t* modes, int* count) {
 // and the original field of view as the game enters and leaves gameplay.
 void ApplyFov() {
     if (!g_perspHooked || !R) return;
-    const float want = (g_cfg.fov > 0.0f && *(const int*)kGameMode == 2) ? g_cfg.fov : 0.0f;
+    float want = (g_cfg.fov > 0.0f && *(const int*)kGameMode == 2) ? g_cfg.fov : 0.0f;
+    if (photo::Active()) want = fabsf(photo::fov - kDefaultVFov) < 0.05f ? 0.0f : photo::fov;
     if (want == g_fovActive) return;
     int* persp = F<int*>(R->rc, rc::Persp);
     if (!persp) return;
@@ -1205,6 +1208,7 @@ EXPORT int hwAPI_ClearViewSurface(void* rcp, uint32_t color) {
 
 EXPORT void hwAPI_BeginFrame(void* rcp) {
     if (!R) return;
+    photo::BeginFrame();  // photo mode: our camera replaces the game's for this frame
     R->decalLevel = 0;
     bool wasMenu = g_inMenu;
     UpdateLevelState();
@@ -1326,6 +1330,7 @@ EXPORT void hwAPI_ProcessBatchOfPrimatives(void* rcp, uint8_t* pr, int /*unused*
 EXPORT int hwAPI_BlitPoly(void* rcp, void* t, void* frameIdx, float x, float y, float depth, float w, float h,
                           float alpha, float u0, float v0, float u1, float v1, int lit, float r, float g, float b) {
     if (!R) return 0;
+    if (photo::Active() && photo::hideHud) return 1;  // the HUD and on-screen text are all blits
     GpuState st = {};
     st.t0 = TextureSrv(t, frameIdx, false);
     if (!st.t0) return 1;
@@ -1402,6 +1407,41 @@ static void RunKeySchedule(uint64_t frame) {
     }
 }
 
+// Photo mode capture: the finished frame (after the screen filter, before the overlay), as PNG.
+static void SavePhoto() {
+    ID3D11Texture2D* bb = nullptr;
+    if (FAILED(R->swap->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&bb))) return;
+    D3D11_TEXTURE2D_DESC td;
+    bb->GetDesc(&td);
+    td.Usage = D3D11_USAGE_STAGING;
+    td.BindFlags = 0;
+    td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    td.MiscFlags = 0;
+    ID3D11Texture2D* st = nullptr;
+    if (SUCCEEDED(R->dev->CreateTexture2D(&td, nullptr, &st))) {
+        R->ctx->CopyResource(st, bb);
+        D3D11_MAPPED_SUBRESOURCE m;
+        if (SUCCEEDED(R->ctx->Map(st, 0, D3D11_MAP_READ, 0, &m))) {
+            const bool bgra = td.Format == DXGI_FORMAT_B8G8R8A8_UNORM || td.Format == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB;
+            std::vector<uint8_t> rgba((size_t)td.Width * td.Height * 4);
+            for (uint32_t y = 0; y < td.Height; ++y) {
+                const uint8_t* s = (const uint8_t*)m.pData + y * m.RowPitch;
+                uint8_t* d = &rgba[(size_t)y * td.Width * 4];
+                for (uint32_t x = 0; x < td.Width; ++x, s += 4, d += 4) {
+                    d[0] = bgra ? s[2] : s[0];
+                    d[1] = s[1];
+                    d[2] = bgra ? s[0] : s[2];
+                    d[3] = 255;
+                }
+            }
+            R->ctx->Unmap(st, 0);
+            photo::SaveShot(rgba.data(), (int)td.Width, (int)td.Height);
+        }
+        st->Release();
+    }
+    bb->Release();
+}
+
 static void WriteShot(const char* path) {
     ID3D11Texture2D* bb = nullptr;
     if (FAILED(R->swap->GetBuffer(0, __uuidof(ID3D11Texture2D), (void**)&bb))) return;
@@ -1448,6 +1488,7 @@ static void WriteShot(const char* path) {
 EXPORT int hwAPI_ShowViewSurface(void* rcp) {
     if (!R) return 0;
     FlushOpaque();
+    photo::EndFrame();  // the game's own camera again before its logic runs
 
     // window may have been resized by the game or the compositor
     RECT cr;
@@ -1487,9 +1528,9 @@ EXPORT int hwAPI_ShowViewSurface(void* rcp) {
         float outW, outH, outX, outY;
         float mode, strength, lines, time;
         float virtW, virtH, pad[2];
-    } pc = {1.0f / g, g_cfg.filter == 0 ? g_cfg.sharpen : g_cfg.sharpen * 0.5f, 1.0f / R->sceneW, 1.0f / R->sceneH,
+    } pc = {1.0f / g, (g_cfg.filter == 0 || (photo::Active() && !photo::filter)) ? g_cfg.sharpen : g_cfg.sharpen * 0.5f, 1.0f / R->sceneW, 1.0f / R->sceneH,
             R->presentVp.Width, R->presentVp.Height, R->presentVp.TopLeftX, R->presentVp.TopLeftY,
-            (float)g_cfg.filter, g_cfg.filterStrength, (float)g_cfg.scanlines, (float)(R->frame % 100000) / 60.0f,
+            (float)(photo::Active() && !photo::filter ? 0 : g_cfg.filter), g_cfg.filterStrength, (float)g_cfg.scanlines, (float)(R->frame % 100000) / 60.0f,
             R->virtW * g_wideK, (float)R->virtH,
             {(g_inMenu && g_cfg.menuPillarbox && g_wideK > 1.0f) ? 0.5f / g_wideK : 0.0f, 0}};
     D3D11_MAPPED_SUBRESOURCE m;
@@ -1514,6 +1555,7 @@ EXPORT int hwAPI_ShowViewSurface(void* rcp) {
         Log("filter: %s", names[g_cfg.filter]);
     }
     f9Down = f9;
+    if (photo::TakeShotRequest()) SavePhoto();  // before the overlay is drawn on top
     {
         D3D11_VIEWPORT full = {0, 0, (float)R->outW, (float)R->outH, 0, 1};
         R->ctx->RSSetViewports(1, &full);

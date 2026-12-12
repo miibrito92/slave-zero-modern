@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "config.h"
+#include "photo.h"
 #include "fonts.h"  // generated: kFontExo2 / kFontOrbitron
 #include "imgui.h"
 #include "imgui_impl_dx11.h"
@@ -46,7 +47,7 @@ LARGE_INTEGER g_qpcFreq, g_initTime;
 bool g_viaLauncher = false;  // started by our launcher (it relaunches the game for us)
 const char* g_help = nullptr;
 
-bool InputBlocked() { return g_open || g_releaseGuard; }
+bool InputBlocked() { return g_open || g_releaseGuard || photo::Active(); }
 
 // ---------------------------------------------------------------------------
 // Import hooks in the game's modules
@@ -251,7 +252,7 @@ bool IsInputMessage(UINT m) {
 LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if ((m == WM_KEYDOWN || m == WM_SYSKEYDOWN || m == WM_KEYUP || m == WM_SYSKEYUP) && (int)w == g_cfg.overlayKey)
         return 0;  // ours (and F10 would otherwise open the window menu)
-    if (g_open) {
+    if (g_open || photo::Active()) {
         ImGui_ImplWin32_WndProcHandler(h, m, w, l);
         if (IsInputMessage(m)) return 0;
     } else if (g_releaseGuard && IsInputMessage(m)) {
@@ -302,6 +303,19 @@ WORD PadButtons() {
         if (connected[i]) b |= st.Gamepad.wButtons;
     }
     return b;
+}
+
+// first connected gamepad, for the photo camera
+bool PadState(XINPUT_GAMEPAD* out) {
+    if (!g_xinput) return false;
+    for (DWORD i = 0; i < 4; ++i) {
+        XINPUT_STATE st = {};
+        if (g_xinput(i, &st) == ERROR_SUCCESS) {
+            *out = st.Gamepad;
+            return true;
+        }
+    }
+    return false;
 }
 
 bool KeyDown(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
@@ -662,6 +676,209 @@ bool RestartPending() {
            a.trueColor != b.trueColor || a.generateMips != b.generateMips;
 }
 
+// ---------------------------------------------------------------------------
+// Photo mode: free camera, hidden HUD, PNG capture (photo.cpp does the camera itself)
+// ---------------------------------------------------------------------------
+
+bool g_photoPanel = true;     // the photo mode controls are shown
+float g_photoSpeed = 150.0f;  // world units per second
+bool g_looking = false;       // mouse look in progress (right button, or left button off the panel)
+POINT g_lookAnchor;
+
+void SetNav(bool on) {
+    ImGuiIO& io = ImGui::GetIO();
+    if (on) io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad;
+    else io.ConfigFlags &= ~(ImGuiConfigFlags_NavEnableKeyboard | ImGuiConfigFlags_NavEnableGamepad);
+}
+
+void EnterPhoto() {
+    if (!photo::Available() || !g_canPause) return;
+    SetPaused(true);
+    g_open = false;  // the settings panel closes; input stays blocked and the game stays paused
+    photo::Start();
+    g_photoPanel = true;
+    g_looking = false;
+    SetNav(false);
+}
+
+void ExitPhoto() {
+    if (!photo::Active()) return;
+    if (g_looking) {
+        g_looking = false;
+        ShowCursor(TRUE);
+    }
+    photo::Stop();
+    SetNav(true);
+    SetOpen(true);  // back to the settings panel
+    SetPaused(g_cfg.pauseInOverlay != 0);
+}
+
+// Camera control. Keyboard and mouse: WASD move, Space/E up, Ctrl/Q down, Shift faster, Alt slower,
+// hold the right mouse button (or the left one away from the panel) to look, arrow keys turn,
+// mouse wheel changes speed. Gamepad: left stick move, right stick look, triggers down/up.
+void UpdatePhotoCamera(bool focused) {
+    static LARGE_INTEGER last = {};
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    float dt = last.QuadPart ? (float)(double(now.QuadPart - last.QuadPart) / g_qpcFreq.QuadPart) : 0.0f;
+    last = now;
+    dt = std::min(dt, 0.1f);
+    if (!focused) {
+        if (g_looking) { g_looking = false; ShowCursor(TRUE); }
+        return;
+    }
+    ImGuiIO& io = ImGui::GetIO();
+    float speed = g_photoSpeed * (KeyDown(VK_SHIFT) ? 4.0f : 1.0f) * (KeyDown(VK_MENU) ? 0.25f : 1.0f);
+    float fwd = 0, right = 0, up = 0, yaw = 0, pitch = 0;
+    if (KeyDown('W')) fwd += 1;
+    if (KeyDown('S')) fwd -= 1;
+    if (KeyDown('D')) right += 1;
+    if (KeyDown('A')) right -= 1;
+    if (KeyDown(VK_SPACE) || KeyDown('E')) up += 1;
+    if (KeyDown(VK_CONTROL) || KeyDown('Q')) up -= 1;
+    if (KeyDown(VK_RIGHT)) yaw += 1.2f * dt;
+    if (KeyDown(VK_LEFT)) yaw -= 1.2f * dt;
+    if (KeyDown(VK_UP)) pitch += 1.0f * dt;
+    if (KeyDown(VK_DOWN)) pitch -= 1.0f * dt;
+
+    // mouse look: the cursor is hidden and kept in place while a button is held
+    bool rmb = KeyDown(VK_RBUTTON), lmb = KeyDown(VK_LBUTTON);
+    static bool rmbWas = true, lmbWas = true;  // a press must start inside photo mode
+    if (!g_looking && ((rmb && !rmbWas) || (lmb && !lmbWas && !io.WantCaptureMouse))) {
+        g_looking = true;
+        GetCursorPos(&g_lookAnchor);
+        ShowCursor(FALSE);
+    }
+    if (g_looking) {
+        if (!rmb && !lmb) {
+            g_looking = false;
+            SetCursorPos(g_lookAnchor.x, g_lookAnchor.y);
+            ShowCursor(TRUE);
+        } else {
+            POINT p;
+            GetCursorPos(&p);
+            const float sens = 0.0022f;
+            yaw += (p.x - g_lookAnchor.x) * sens;
+            pitch -= (p.y - g_lookAnchor.y) * sens;
+            SetCursorPos(g_lookAnchor.x, g_lookAnchor.y);
+        }
+    }
+    rmbWas = rmb;
+    lmbWas = lmb;
+    if (!io.WantCaptureMouse && io.MouseWheel != 0.0f)
+        g_photoSpeed = std::min(std::max(g_photoSpeed * powf(1.25f, io.MouseWheel), 10.0f), 2000.0f);
+
+    XINPUT_GAMEPAD pad;
+    if (PadState(&pad)) {
+        auto axis = [](SHORT v, SHORT dead) {
+            if (v > -dead && v < dead) return 0.0f;
+            return std::max(-1.0f, v / 32767.0f);
+        };
+        fwd += axis(pad.sThumbLY, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
+        right += axis(pad.sThumbLX, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE);
+        yaw += axis(pad.sThumbRX, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE) * 2.0f * dt;
+        pitch += axis(pad.sThumbRY, XINPUT_GAMEPAD_RIGHT_THUMB_DEADZONE) * 1.6f * dt;
+        up += (pad.bRightTrigger - pad.bLeftTrigger) / 255.0f;
+        if (pad.wButtons & XINPUT_GAMEPAD_LEFT_THUMB) speed *= 4.0f;
+    }
+    photo::Look(yaw, pitch);
+    photo::Move(fwd * speed * dt, right * speed * dt, up * speed * dt);
+}
+
+// Edge-triggered actions (take photo, hide panel, leave).
+void PhotoActions(bool focused) {
+    static bool enterWas = true, f12Was = true, hWas = true, escWas = true;
+    static WORD padWas = 0xffff;
+    XINPUT_GAMEPAD pad = {};
+    PadState(&pad);
+    bool enter = focused && KeyDown(VK_RETURN), f12 = focused && KeyDown(VK_F12), h = focused && KeyDown('H');
+    bool esc = focused && KeyDown(VK_ESCAPE);
+    WORD pressed = pad.wButtons & ~padWas;
+    if ((enter && !enterWas) || (f12 && !f12Was) || (pressed & XINPUT_GAMEPAD_A)) photo::RequestShot();
+    if ((h && !hWas) || (pressed & XINPUT_GAMEPAD_Y)) g_photoPanel = !g_photoPanel;
+    bool leave = ((esc && !escWas) || (pressed & XINPUT_GAMEPAD_B)) && !ImGui::IsAnyItemActive();
+    enterWas = enter;
+    f12Was = f12;
+    hWas = h;
+    escWas = esc;
+    padWas = pad.wButtons;
+    if (leave) ExitPhoto();
+}
+
+void DrawPhotoUi(int outW, int outH) {
+    ImDrawList* fg = ImGui::GetForegroundDrawList();
+    // notice after a photo was saved (never part of the photo: capture happens before this)
+    if (photo::Saving() || photo::SinceSaved() < 4.0) {
+        char text[MAX_PATH + 32];
+        if (photo::Saving()) snprintf(text, sizeof text, "Saving photo...");
+        else snprintf(text, sizeof text, "Saved  screenshots\\%s", photo::LastSaved());
+        ImVec2 ts = ImGui::CalcTextSize(text);
+        float pad = 14 * g_scale;
+        ImVec2 p0(outW * 0.5f - ts.x * 0.5f - pad, 40 * g_scale);
+        ImVec2 p1(p0.x + ts.x + pad * 2, p0.y + ts.y + pad * 1.4f);
+        fg->AddRectFilled(p0, p1, IM_COL32(8, 14, 10, 215), 18 * g_scale);
+        fg->AddRect(p0, p1, IM_COL32(90, 170, 70, 220), 18 * g_scale, 0, 1.5f * g_scale);
+        fg->AddText(ImVec2(p0.x + pad, p0.y + pad * 0.7f), IM_COL32(200, 235, 195, 255), text);
+    }
+    if (!g_photoPanel) {
+        fg->AddText(ImVec2(24 * g_scale, outH - 40 * g_scale), IM_COL32(200, 235, 195, 110), "H   show photo controls");
+        return;
+    }
+    ImGui::SetNextWindowPos(ImVec2(24 * g_scale, outH - 24 * g_scale), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
+    ImGui::SetNextWindowSize(ImVec2(std::min(560.0f * g_scale, outW * 0.45f), 0), ImGuiCond_Always);
+    ImGui::SetNextWindowBgAlpha(0.82f);
+    ImGui::Begin("##photo", nullptr,
+                 ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize);
+    ImGui::PushFont(g_title, g_title->LegacySize * 0.8f);
+    ImGui::TextColored(kAccent, "PHOTO MODE");
+    ImGui::PopFont();
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextColored(kMuted, "Hold right mouse: look    WASD: move    Space / Ctrl: up / down");
+    ImGui::TextColored(kMuted, "Shift: faster    Wheel: speed    Enter / F12: take photo");
+    ImGui::TextColored(kMuted, "H: hide this panel    Esc: back to settings");
+    ImGui::TextColored(kMuted, "Gamepad: sticks move / look, LT / RT down / up, A photo, Y hide, B back");
+    ImGui::PopTextWrapPos();
+    ImGui::Separator();
+    if (ImGui::BeginTable("##photoform", 2, ImGuiTableFlags_SizingStretchProp)) {
+        ImGui::TableSetupColumn("l", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("v", ImGuiTableColumnFlags_WidthStretch);
+        auto label = [](const char* t) {
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(t);
+            ImGui::TableSetColumnIndex(1);
+            ImGui::SetNextItemWidth(-FLT_MIN);
+        };
+        label("Field of view");
+        {
+            const float aspect = 4.0f / 3.0f * WideFactor();
+            auto toH = [&](float v) { return 2.0f * atanf(tanf(v * 0.5f * kPi / 180.0f) * aspect) * 180.0f / kPi; };
+            auto toV = [&](float h) { return 2.0f * atanf(tanf(h * 0.5f * kPi / 180.0f) / aspect) * 180.0f / kPi; };
+            float h = toH(photo::fov);
+            if (ImGui::SliderFloat("##pfov", &h, toH(20.0f), toH(kMaxVFov), "%.0f\xc2\xb0")) photo::fov = toV(floorf(h + 0.5f));
+        }
+        label("Camera speed");
+        ImGui::SliderFloat("##pspeed", &g_photoSpeed, 10.0f, 2000.0f, "%.0f", ImGuiSliderFlags_Logarithmic);
+        label("Hide HUD");
+        ImGui::Checkbox("##phud", &photo::hideHud);
+        label("Screen filter");
+        ImGui::Checkbox("##pfilter", &photo::filter);
+        ImGui::EndTable();
+    }
+    if (ImGui::Button("Take photo")) photo::RequestShot();
+    ImGui::SameLine();
+    if (ImGui::Button("Reset camera")) photo::Reset();
+    ImGui::SameLine();
+    if (ImGui::Button("Back")) {
+        ImGui::End();
+        ExitPhoto();
+        return;
+    }
+    ImGui::End();
+}
+
 void DrawPanel(int outW, int outH, float* gamma, bool inMenu) {
     ImGuiIO& io = ImGui::GetIO();
     ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32(0, 0, 0, 150));
@@ -726,6 +943,18 @@ void DrawPanel(int outW, int outH, float* gamma, bool inMenu) {
     if (pending) ImGui::TextColored(kWarn, "Restart the game to apply the changes marked *.");
     else ImGui::TextColored(kMuted, inMenu ? "Restarting returns to the main menu." : "Restarting returns to the main menu; save your progress first.");
     if (ImGui::Button("Resume")) SetOpen(false);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!photo::Available() || !g_canPause);
+    if (ImGui::Button("Photo mode")) {
+        ImGui::EndDisabled();
+        ImGui::End();
+        EnterPhoto();
+        return;
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip(photo::Available() ? "Freeze the game and move a free camera around to take pictures."
+                                             : "Available during a mission.");
     ImGui::SameLine();
     if (pending) {
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.45f, 0.36f, 0.08f, 1.0f));
@@ -837,7 +1066,10 @@ void Render(ID3D11RenderTargetView* rtv, int outW, int outH, float* gamma, bool 
     bool key = focused && KeyDown(g_cfg.overlayKey);
     WORD pad = focused ? PadButtons() : 0;
     bool chord = (pad & XINPUT_GAMEPAD_BACK) && (pad & XINPUT_GAMEPAD_START);
-    if ((key && !keyWas) || (chord && !padWas)) SetOpen(!g_open);
+    if ((key && !keyWas) || (chord && !padWas)) {
+        if (photo::Active()) ExitPhoto();
+        else SetOpen(!g_open);
+    }
     keyWas = key;
     padWas = chord;
     if (g_releaseGuard && !g_open) {
@@ -869,6 +1101,23 @@ void Render(ID3D11RenderTargetView* rtv, int outW, int outH, float* gamma, bool 
         fovFrame = GetEnvironmentVariableA("SZM_TEST_FOV", env, sizeof env) ? atoi(env) : 0;
         if (const char* colon = strchr(env, ':'); fovFrame > 0 && colon) fovValue = (float)atof(colon + 1);
     }
+    // tests: SZM_TEST_PHOTO=<frame>:<forward>:<yaw degrees>[:<up>] enters photo mode, moves the
+    // camera and takes a photo 20 frames later, then leaves at +40
+    static int photoFrame = -1;
+    static float photoArgs[3] = {};
+    if (photoFrame < 0) {
+        char env[64];
+        photoFrame = GetEnvironmentVariableA("SZM_TEST_PHOTO", env, sizeof env) ? atoi(env) : 0;
+        const char* c = env;
+        for (int i = 0; photoFrame > 0 && i < 3 && (c = strchr(c, ':')); ++i) photoArgs[i] = (float)atof(++c);
+    }
+    if (photoFrame > 0 && frameNo + 1 == photoFrame) {
+        EnterPhoto();
+        photo::Move(photoArgs[0], 0, photoArgs[2]);
+        photo::Look(photoArgs[1] * kPi / 180.0f, 0);
+    }
+    if (photoFrame > 0 && frameNo + 1 == photoFrame + 20) photo::RequestShot();
+    if (photoFrame > 0 && frameNo + 1 == photoFrame + 40) { ExitPhoto(); SetOpen(false); }
     ++frameNo;
     if (fovFrame > 0 && frameNo == fovFrame) {
         g_cfg.fov = fovValue;
@@ -885,15 +1134,22 @@ void Render(ID3D11RenderTargetView* rtv, int outW, int outH, float* gamma, bool 
     LARGE_INTEGER now;
     QueryPerformanceCounter(&now);
     double since = double(now.QuadPart - g_initTime.QuadPart) / g_qpcFreq.QuadPart;
-    bool hint = g_cfg.overlayHint && !g_open && since > 1.0 && since < 9.0;
-    if (!g_open && !hint) return;
+    bool photoMode = photo::Active();
+    if (photoMode) {
+        UpdatePhotoCamera(focused);
+        PhotoActions(focused);
+        photoMode = photo::Active();
+    }
+    bool hint = g_cfg.overlayHint && !g_open && !photoMode && since > 1.0 && since < 9.0;
+    if (!g_open && !hint && !photoMode) return;
 
     g_changed = false;
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
-    ImGui::GetIO().MouseDrawCursor = g_open;
+    ImGui::GetIO().MouseDrawCursor = g_open || (photoMode && g_photoPanel && !g_looking);
     if (g_open) DrawPanel(outW, outH, gamma, inMenu);
+    else if (photo::Active()) DrawPhotoUi(outW, outH);
     else DrawHint(outW, outH);
     ImGui::Render();
     ID3D11DeviceContext* ctx = nullptr;

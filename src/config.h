@@ -49,5 +49,6 @@ void SaveConfig();  // writes the user-facing settings back to szModern.ini
 constexpr float kPi = 3.14159265f;
 constexpr float kDefaultVFov = 73.7398f;  // 2 * atan(0.75), degrees
 constexpr float kMinVFov = 50.0f, kMaxVFov = 100.0f;
+bool ExeKnown();      // SlaveZero.exe is the build the engine addresses come from
 float WideFactor();   // horizontal widening relative to 4:3 (1 = not widescreen)
 void ApplyFov();      // re-runs the engine's perspective setup after g_cfg.fov changed

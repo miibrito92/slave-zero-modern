@@ -189,3 +189,16 @@ Keyboard and mouse come from `Scripts/wInputKBM.dll` (DirectInput plus `GetAsync
 `GetKeyState`, `GetCursorPos`, `SetCursorPos`). The overlay blocks them by patching those imports in
 the game's modules and the `Acquire` / `GetDeviceState` / `GetDeviceData` slots of dinput's device
 vtable (shared by all devices, so hooking a throwaway device covers the game's).
+
+## Cameras (photo mode)
+
+`GetCamera` (exported, `0x40cac0`) returns `0x4e28c0 + index * 0x5c`: five cameras of 23 floats,
+index `[0x4e28b8]` (0 is the player's view). `[0..15]` is a 4x4 matrix: columns 0, 1, 2 are the
+camera's right, up and forward vectors in the engine's y-up order (world x, z, y); `[12..14]` is the
+position in world x, y, z (z up). `[18]` is the map region used for visibility
+(`GetRegionAtPoint`, exported, `0x43b690`), `[19]` marks the camera as active.
+
+`RenderTimeslice` (`0x4353e0`) calls `ClearViewSurface` and `BeginFrame` before it renders the
+active cameras, so the renderer swaps camera 0 for the photo camera in `BeginFrame` and puts the
+game's camera back in `ShowViewSurface`. The player controller (`GetLocalPlayerCtrl`) points to the
+Slave's object at `+0x30`; object `+0x60` held the spawn point in tests (not checked while walking).
