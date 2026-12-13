@@ -702,7 +702,9 @@ void DrawGamepadTab() {
     Label("Turn boost");
     Check("##pboost", &c.padBoost);
     Help("Holding the right stick all the way sideways turns faster after a moment, for quick about-turns.");
-    Label("Aim assist (hold LT)");
+    char assistLabel[64];
+    snprintf(assistLabel, sizeof assistLabel, "Aim assist (hold %s)", gamepad::AssistButton());
+    Label(assistLabel);
     {
         ImGui::TextColored(kWarn, "EXPERIMENTAL");
         ImGui::SameLine();
@@ -710,8 +712,8 @@ void DrawGamepadTab() {
         const char* n[] = {"Off", "Partial: snap and pull towards the enemy you aim at", "Full: lock on"};
         Combo("##passist", &c.padAssist, n, 3);
         Help("EXPERIMENTAL: it may miss some enemies or pick the wrong one.\n"
-             "Hold LT to aim at enemies; brackets show the enemy it is aiming at (red when locked on).\n"
-             "Partial: pressing LT snaps to an enemy near the crosshair; while you hold it, aiming slows down "
+             "Hold the aim assist button (LT by default) to aim at enemies; brackets show the enemy it is aiming at (red when locked on).\n"
+             "Partial: pressing it snaps to an enemy near the crosshair; while you hold it, aiming slows down "
              "over the enemy and is pulled towards it, but you still do the aiming.\n"
              "Full: locks onto the enemy nearest the crosshair anywhere on screen and keeps it there; flick "
              "the right stick to switch to the next enemy on that side. When it is destroyed the lock moves on.\n"
@@ -722,23 +724,38 @@ void DrawGamepadTab() {
     Help("Pushing the right stick up looks down. Independent of the game's own Invert Mouse setting.");
     ImGui::EndDisabled();
     Section("Buttons");
-    static const char* const kButtons[][2] = {
-        {"Left stick", "move and strafe"},
-        {"Right stick", "aim  (click: center the view)"},
-        {"RT / RB", "fire / second fire"},
-        {"LT", "aim assist (hold)"},
-        {"A / B", "jump / stomp"},
-        {"X / Y", "pick up / switch weapon"},
-        {"LB", "roar"},
-        {"Left stick click", "super jump"},
-        {"D-pad", "turn and look"},
-        {"Start", "the game's menu"},
-        {"Back + Start", "this settings menu"},
-        {"In menus", "D-pad or left stick to choose, A to select, B to go back"},
-    };
-    for (const auto& b : kButtons) {
-        Label(b[0]);
-        ImGui::TextColored(kMuted, "%s", b[1]);
+    {
+        static const char* const kFixed[][2] = {
+            {"Left stick", "move and strafe"},
+            {"Right stick", "aim"},
+        };
+        for (const auto& b : kFixed) {
+            Label(b[0]);
+            ImGui::TextColored(kMuted, "%s", b[1]);
+        }
+        const char* names[32];
+        int nn = std::min(gamepad::SourceCount(), 32);
+        for (int k = 0; k < nn; ++k) names[k] = gamepad::SourceLabel(k);
+        for (int i = 0; i < gamepad::MapCount(); ++i) {
+            Label(gamepad::MapLabel(i));
+            int v = gamepad::MapSource(i);
+            char id[16];
+            snprintf(id, sizeof id, "##map%d", i);
+            if (Combo(id, &v, names, nn)) gamepad::SetMapSource(i, v);
+            Help("The controller button for this action. Picking a button another action uses swaps "
+                 "the two.");
+        }
+        Label("");
+        if (ImGui::Button("Default buttons")) { gamepad::ResetMap(); g_changed = true; }
+        static const char* const kSystem[][2] = {
+            {"Start", "the game's menu"},
+            {"Back + Start", "this settings menu"},
+            {"In menus", "D-pad or left stick to choose, A to select, B to go back"},
+        };
+        for (const auto& b : kSystem) {
+            Label(b[0]);
+            ImGui::TextColored(kMuted, "%s", b[1]);
+        }
     }
     ImGui::EndTable();
     ImGui::Spacing();

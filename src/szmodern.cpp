@@ -23,6 +23,7 @@
 #include "engine.h"
 #include "overlay.h"
 #include "crash.h"
+#include "gamepad.h"
 #include "photo.h"
 #include "shaders.h"
 
@@ -109,6 +110,7 @@ static void LoadConfig() {
     c.padInvertY = GetPrivateProfileIntA("Gamepad", "InvertY", c.padInvertY, path);
     c.padBoost = GetPrivateProfileIntA("Gamepad", "TurnBoost", c.padBoost, path);
     c.padAssist = std::min(std::max((int)GetPrivateProfileIntA("Gamepad", "AimAssist", c.padAssist, path), 0), 2);
+    gamepad::LoadMap(path);
 
     c.renderScale = std::min(std::max(c.renderScale, 0.25f), 4.0f);
     c.anisotropy = std::min(std::max(c.anisotropy, 1), 16);
@@ -179,6 +181,7 @@ void SaveConfig() {
     IniPut(path, "Gamepad", "InvertY", "%.0f", c.padInvertY);
     IniPut(path, "Gamepad", "TurnBoost", "%.0f", c.padBoost);
     IniPut(path, "Gamepad", "AimAssist", "%.0f", c.padAssist);
+    gamepad::SaveMap(path);
 }
 
 // ============================================================================

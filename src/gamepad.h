@@ -19,4 +19,18 @@ const char* Status();                      // one line for the settings panel
 // The aim assist target this frame: screen position and size as tangents from the view centre.
 bool AimMarker(float* sx, float* sy, float* size, bool* locked);
 
+// Button mapping (szModern.ini [Gamepad] Button_<ACTION>=RT|LT|A|...|NONE). Actions are numbered
+// 0..MapCount()-1 and buttons 0..SourceCount()-1 (0 is none). Giving an action a button another
+// action has swaps them.
+int MapCount();
+const char* MapLabel(int action);
+int MapSource(int action);
+void SetMapSource(int action, int button);
+int SourceCount();
+const char* SourceLabel(int button);
+const char* AssistButton();  // the aim assist button's name
+void ResetMap();
+void LoadMap(const char* iniPath);
+void SaveMap(const char* iniPath);
+
 }  // namespace gamepad

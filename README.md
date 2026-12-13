@@ -20,8 +20,8 @@ No game files are included: you need your own copy of the game.
     orbit around the Slave (O), mouse look without holding a button (Tab), HUD hidden, Enter/F12
     saves a PNG at full resolution to `screenshots/` in the game folder ("Open folder" in the panel)
   - gamepad play (XInput): right stick aims with a response curve and adjustable speed, buttons
-    press the keys bound in the game's Controls menu, menus work with the D-pad / A / B (F10 →
-    Gamepad). **Experimental** aim assist on LT: partial (snaps to and pulls towards the enemy you aim at) or full
+    press the keys bound in the game's Controls menu, menus work with the D-pad / A / B, every button can be remapped (F10 →
+    Gamepad). **Experimental** aim assist on LT by default: partial (snaps to and pulls towards the enemy you aim at) or full
     (locks onto the nearest enemy on screen; flick the right stick to switch). On Windows, PlayStation and Switch controllers need Steam Input
     set to a gamepad layout
   - optional HD texture pack: the game's own textures upscaled 4x with Real-ESRGAN, plus per-pixel

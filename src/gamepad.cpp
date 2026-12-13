@@ -97,17 +97,44 @@ int KeyFromName(const char* s) {
 }
 
 // Controller inputs that can trigger an action.
-enum Src { LUp, LDown, LLeft, LRight, RT, LT, BtnA, BtnB, BtnX, BtnY, LB, RB, LS, RS, DUp, DDown, DLeft, DRight, SrcCount };
-
-struct Binding { const char* action; Src src; int vk; };
-Binding g_play[] = {
-    {"FORWARD", LUp, 'W'},          {"BACKWARD", LDown, 'S'},     {"STRAFE_LEFT", LLeft, 'A'},
-    {"STRAFE_RIGHT", LRight, 'D'},  {"FIRE1", RT, VK_LBUTTON},    {"FIRE2", RB, VK_RBUTTON},
-    {"JUMP", BtnA, 'E'},            {"STOMP", BtnB, 'F'},         {"PICKUP", BtnX, VK_CONTROL},
-    {"SWITCH_WEAPON", BtnY, 'C'},   {"ROAR", LB, 'Q'},            {"SUPER_JUMP", LS, 'R'},
-    {"CENTER_LOOK", RS, VK_END},    {"TURN_LEFT", DLeft, VK_LEFT}, {"TURN_RIGHT", DRight, VK_RIGHT},
-    {"LOOK_UP", DUp, VK_UP},        {"LOOK_DOWN", DDown, VK_DOWN},
+enum Src { LUp, LDown, LLeft, LRight, RT, LT, BtnA, BtnB, BtnX, BtnY, LB, RB, LS, RS, DUp, DDown, DLeft, DRight,
+           SrcNone, SrcCount };
+// The buttons an action can be mapped to (the left stick always moves): ini name, label in the menu.
+struct SrcName { Src src; const char* ini; const char* label; };
+const SrcName kSrcNames[] = {
+    {SrcNone, "NONE", "(none)"},    {RT, "RT", "RT"},   {LT, "LT", "LT"},     {BtnA, "A", "A"},
+    {BtnB, "B", "B"},               {BtnX, "X", "X"},   {BtnY, "Y", "Y"},     {LB, "LB", "LB"},
+    {RB, "RB", "RB"},               {LS, "LS", "Left stick click"},           {RS, "RS", "Right stick click"},
+    {DUp, "DPAD_UP", "D-pad up"},   {DDown, "DPAD_DOWN", "D-pad down"},       {DLeft, "DPAD_LEFT", "D-pad left"},
+    {DRight, "DPAD_RIGHT", "D-pad right"},
 };
+const int kSrcNameCount = sizeof kSrcNames / sizeof kSrcNames[0];
+
+struct Binding { const char* action; Src src; int vk; const char* label; };
+// The first four (left stick) are fixed; the rest can be mapped to any button ([Gamepad] Button_<ACTION>).
+// AIM_ASSIST is ours: it presses no key.
+Binding g_play[] = {
+    {"FORWARD", LUp, 'W', nullptr},          {"BACKWARD", LDown, 'S', nullptr},
+    {"STRAFE_LEFT", LLeft, 'A', nullptr},    {"STRAFE_RIGHT", LRight, 'D', nullptr},
+    {"FIRE1", RT, VK_LBUTTON, "Fire"},       {"FIRE2", RB, VK_RBUTTON, "Second fire"},
+    {"AIM_ASSIST", LT, 0, "Aim assist (hold)"},
+    {"JUMP", BtnA, 'E', "Jump"},             {"STOMP", BtnB, 'F', "Stomp"},
+    {"PICKUP", BtnX, VK_CONTROL, "Pick up"}, {"SWITCH_WEAPON", BtnY, 'C', "Switch weapon"},
+    {"ROAR", LB, 'Q', "Roar"},               {"SUPER_JUMP", LS, 'R', "Super jump"},
+    {"CENTER_LOOK", RS, VK_END, "Center the view"},
+    {"TURN_LEFT", DLeft, VK_LEFT, "Turn left"},   {"TURN_RIGHT", DRight, VK_RIGHT, "Turn right"},
+    {"LOOK_UP", DUp, VK_UP, "Look up"},           {"LOOK_DOWN", DDown, VK_DOWN, "Look down"},
+};
+const int kFixed = 4;
+const int kPlayCount = sizeof g_play / sizeof g_play[0];
+const int kAssist = 6;  // g_play index of AIM_ASSIST
+Src g_default[kPlayCount];
+bool g_defaultSaved = false;
+void SaveDefaults() {
+    if (g_defaultSaved) return;
+    g_defaultSaved = true;
+    for (int i = 0; i < kPlayCount; ++i) g_default[i] = g_play[i].src;
+}
 
 void ReadBindings() {
     char path[MAX_PATH];
@@ -355,7 +382,7 @@ void Update(bool focused, bool blocked, bool frontEnd) {
     float lx, ly;
     Shape(p.lx, p.ly, g_cfg.padDeadzone, 1.0f, &lx, &ly);
     const WORD b = p.buttons;
-    bool src[SrcCount] = {};
+    bool src[SrcCount] = {};  // src[SrcNone] stays false
     src[LUp] = ly > 0.4f;
     src[LDown] = ly < -0.4f;
     src[LLeft] = lx < -0.4f;
@@ -407,7 +434,7 @@ void Update(bool focused, bool blocked, bool frontEnd) {
     float boost = 1.0f + 0.6f * std::min(std::max((boostTime - 0.2f) / 0.4f, 0.0f), 1.0f);
     float yaw = rx * g_cfg.padLookSpeed * boost * kPi / 180.0f;               // radians per second
     float pitch = ry * g_cfg.padLookSpeed * g_cfg.padVertical * kPi / 180.0f;  // up is positive
-    AimAssist(p, rx, src[LT], dt, &yaw, &pitch);
+    AimAssist(p, rx, src[g_play[kAssist].src], dt, &yaw, &pitch);
     g_rateX = yaw / kRadPerStep;
     // with the game's "Invert Mouse" on, mouse down (+y) looks down; off, it looks up (measured).
     // The pad has its own invert on top.
@@ -435,9 +462,9 @@ void Update(bool focused, bool blocked, bool frontEnd) {
                 g_aimTarget.ctrl, *(const int*)((const char*)g_aimTarget.ctrl + 0x48), *(const char* const*)((const char*)g_aimTarget.ctrl + 0x4c),
                 g_aimTarget.yaw * 180.0f / kPi, g_aimTarget.pitch * 180.0f / kPi, g_aimTarget.radius * 180.0f / kPi,
                 g_aimTarget.dist);
-        Log("gamepad test f%d counts %ld %ld yaw %.1f pitch %.1f pos %.0f %.0f %.0f keys%s%s%s%s", g_frame, g_totalX, g_totalY,
+        Log("gamepad test f%d counts %ld %ld yaw %.1f pitch %.1f pos %.0f %.0f %.0f keys%s%s%s%s%s", g_frame, g_totalX, g_totalY,
             atan2f(c[2], c[10]) * 180.0f / kPi, asinf(std::min(std::max(c[6], -1.0f), 1.0f)) * 180.0f / kPi, c[12],
-            c[13], c[14], g_keys['W'] ? " W" : "", g_keys['E'] ? " E" : "", g_keys[VK_LBUTTON] ? " LMB" : "",
+            c[13], c[14], g_keys['W'] ? " W" : "", g_keys['E'] ? " E" : "", g_keys[VK_LBUTTON] ? " LMB" : "", g_keys[VK_RBUTTON] ? " RMB" : "",
             g_keys[VK_ESCAPE] ? " Esc" : "");
     }
 }
@@ -479,4 +506,53 @@ bool AimMarker(float* sx, float* sy, float* size, bool* locked) {
     return true;
 }
 
+// --- button mapping ---
+int MapCount() { return kPlayCount - kFixed; }
+const char* MapLabel(int i) { return g_play[kFixed + i].label; }
+int MapSource(int i) {
+    for (int k = 0; k < kSrcNameCount; ++k)
+        if (kSrcNames[k].src == g_play[kFixed + i].src) return k;
+    return 0;
+}
+void SetMapSource(int i, int k) {
+    if (i < 0 || i >= MapCount() || k < 0 || k >= kSrcNameCount) return;
+    Src to = kSrcNames[k].src, from = g_play[kFixed + i].src;
+    // a button does one thing: the action that had it takes this action's old button
+    if (to != SrcNone)
+        for (int j = kFixed; j < kPlayCount; ++j)
+            if (j != kFixed + i && g_play[j].src == to) g_play[j].src = from;
+    g_play[kFixed + i].src = to;
+}
+int SourceCount() { return kSrcNameCount; }
+const char* SourceLabel(int k) { return k >= 0 && k < kSrcNameCount ? kSrcNames[k].label : ""; }
+const char* AssistButton() { return kSrcNames[MapSource(kAssist - kFixed)].label; }
+void ResetMap() {
+    SaveDefaults();
+    for (int i = 0; i < kPlayCount; ++i) g_play[i].src = g_default[i];
+}
+void LoadMap(const char* ini) {
+    SaveDefaults();
+    ResetMap();
+    for (int i = kFixed; i < kPlayCount; ++i) {
+        char key[48], val[32];
+        snprintf(key, sizeof key, "Button_%s", g_play[i].action);
+        GetPrivateProfileStringA("Gamepad", key, "", val, sizeof val, ini);
+        for (const SrcName& n : kSrcNames)
+            if (val[0] && _stricmp(val, n.ini) == 0) g_play[i].src = n.src;
+    }
+}
+void SaveMap(const char* ini) {
+    SaveDefaults();
+    for (int i = kFixed; i < kPlayCount; ++i) {
+        char key[48];
+        snprintf(key, sizeof key, "Button_%s", g_play[i].action);
+        const char* name = "NONE";
+        for (const SrcName& n : kSrcNames)
+            if (n.src == g_play[i].src) name = n.ini;
+        // only what differs from the defaults is written
+        WritePrivateProfileStringA("Gamepad", key, g_play[i].src == g_default[i] ? nullptr : name, ini);
+    }
+}
+
 }  // namespace gamepad
+
