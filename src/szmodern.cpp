@@ -24,6 +24,7 @@
 #include "overlay.h"
 #include "crash.h"
 #include "gamepad.h"
+#include "fixes.h"
 #include "photo.h"
 #include "shaders.h"
 
@@ -1822,6 +1823,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
         // The perspective hook also carries the field of view, so it is installed even in 4:3
         // (with k = 1 and the default FOV it changes nothing).
         bool hooked = InstallWidescreenHook();
+        fixes::Install();  // original-game bugs (needs the exe check done by the hook above)
         if (hooked && g_cfg.widescreen) {
             int w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN);
             if (g_cfg.windowed) {
