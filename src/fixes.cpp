@@ -110,10 +110,106 @@ HMODULE WINAPI HookLoadLibraryA(const char* name) {
     return m;
 }
 
+// ---------------------------------------------------------------------------
+// Saved games and stale script pointers.
+// A saved game stores the script objects' memory as it is, pointers included. The boss of the last
+// mission (zBoss5) keeps the name of its path animation as a pointer into its own DLL, and that
+// pointer goes back to InitInternalPathFollowing when its death walk starts. Script DLLs all ask for
+// 0x10000000, which MRGPlay.dll already has, so Windows puts them wherever there is room and that
+// can change from one run to the next: restore the game in a run where zBoss5 landed elsewhere and
+// the name points at nothing (or at another DLL), and the game crashes. A script only passes its own
+// strings there, so a name that is outside the caller's DLL is moved back into it: DLLs are 64 KB
+// aligned, so the low 16 bits of the address are still the offset inside the image.
+// ---------------------------------------------------------------------------
+const uintptr_t kInitInternalPathFollowing = 0x0042bb50;  // export 205, prologue: sub esp,0xc; push ebx; push ebp
+typedef void(__cdecl* PathFollowFn)(int, float*, const char*, const char*, float, float);
+PathFollowFn g_pathFollow = nullptr;  // trampoline: the 5 moved bytes, then back to the game
+
+bool Readable(const void* p) {
+    MEMORY_BASIC_INFORMATION mbi;
+    if (!p || !VirtualQuery(p, &mbi, sizeof mbi) || mbi.State != MEM_COMMIT) return false;
+    return !(mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD));
+}
+
+HMODULE ModuleAt(const void* p) {
+    HMODULE m = nullptr;
+    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       (const char*)p, &m);
+    return m;
+}
+
+// A plain string (an animation name) in one of the module's data sections.
+bool IsDataString(HMODULE mod, uint32_t rva) {
+    uint8_t* base = (uint8_t*)mod;
+    auto* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
+    auto* sec = IMAGE_FIRST_SECTION(nt);
+    for (int i = 0; i < nt->FileHeader.NumberOfSections; ++i, ++sec) {
+        uint32_t size = sec->Misc.VirtualSize ? sec->Misc.VirtualSize : sec->SizeOfRawData;
+        if (rva < sec->VirtualAddress || rva >= sec->VirtualAddress + size) continue;
+        if (sec->Characteristics & IMAGE_SCN_MEM_EXECUTE) return false;
+        const char* s = (const char*)base + rva;
+        size_t left = sec->VirtualAddress + size - rva, n = 0;
+        while (n < left && n < 128 && s[n] >= 0x20 && s[n] < 0x7f) ++n;
+        return n > 0 && n < left && s[n] == 0;
+    }
+    return false;
+}
+
+const char* FixScriptString(const char* s, const void* caller) {
+    HMODULE exe = GetModuleHandleA(nullptr), from = ModuleAt(caller);
+    if (!from || from == exe) return s;
+    if (Readable(s)) {
+        HMODULE owner = ModuleAt(s);
+        if (!owner || owner == from || owner == exe) return s;  // a heap, game or own string: fine
+    }
+    uint8_t* base = (uint8_t*)from;
+    auto* nt = (IMAGE_NT_HEADERS*)(base + ((IMAGE_DOS_HEADER*)base)->e_lfanew);
+    for (uint32_t rva = (uintptr_t)s & 0xffff; rva < nt->OptionalHeader.SizeOfImage; rva += 0x10000) {
+        if (!IsDataString(from, rva)) continue;
+        const char* fixed = (const char*)base + rva;
+        char name[MAX_PATH] = "";
+        GetModuleFileNameA(from, name, sizeof name);
+        const char* file = strrchr(name, '\\');
+        Log("fix: stale pointer from a saved game in %s (%p), using \"%s\"", file ? file + 1 : name, (const void*)s,
+            fixed);
+        return fixed;
+    }
+    return s;
+}
+
+void __cdecl HookPathFollow(int obj, float* path, const char* instance, const char* anim, float a, float b) {
+    anim = FixScriptString(anim, __builtin_return_address(0));
+    g_pathFollow(obj, path, instance, anim, a, b);
+}
+
+void InstallPathFollowFix() {
+    static const uint8_t kPrologue[5] = {0x83, 0xec, 0x0c, 0x53, 0x55};
+    uint8_t* site = (uint8_t*)kInitInternalPathFollowing;
+    if (memcmp(site, kPrologue, sizeof kPrologue) != 0) {
+        Log("fix: InitInternalPathFollowing is not the expected code, saved-game pointer fix off");
+        return;
+    }
+    auto* tramp = (uint8_t*)VirtualAlloc(nullptr, 16, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if (!tramp) return;
+    memcpy(tramp, kPrologue, 5);
+    tramp[5] = 0xe9;
+    int32_t back = (int32_t)((site + 5) - (tramp + 10));
+    memcpy(tramp + 6, &back, 4);
+    g_pathFollow = (PathFollowFn)tramp;
+    DWORD old;
+    if (!VirtualProtect(site, 5, PAGE_EXECUTE_READWRITE, &old)) return;
+    int32_t jump = (int32_t)((uint8_t*)&HookPathFollow - (site + 5));
+    site[0] = 0xe9;
+    memcpy(site + 1, &jump, 4);
+    VirtualProtect(site, 5, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), site, 5);
+}
+
 }  // namespace
 
 void Install() {
     if (!ExeKnown()) return;
+    InstallPathFollowFix();
     PatchImport(GetModuleHandleA(nullptr), "kernel32.dll", "LoadLibraryA", (void*)&HookLoadLibraryA,
                 (void**)&g_loadLibrary);
     PatchHud(GetModuleHandleA("wHud.dll"));  // already loaded
