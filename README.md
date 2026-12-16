@@ -1,5 +1,7 @@
 # Slave Zero — Modern Renderer & Launcher
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 A drop-in replacement renderer and a cross-platform launcher for **Slave Zero** (1999, GOG version).
 No game files are included: you need your own copy of the game.
 
@@ -44,6 +46,13 @@ No game files are included: you need your own copy of the game.
   script (`gencfg.bat`) writes the data paths in `szOptions.ini` as DOS short paths on a drive letter that
   only exists while the script runs, which is why the Steam copy cannot find its data under Proton; the
   launcher rewrites them to the install's real location on every save.
+- **RecompLauncher:** every release carries a `recomplauncher.json` (at the top of the Windows zip and
+  inside the AppImage). In [RecompLauncher](https://recomplauncher.com), Easy Setup asks for your
+  Slave Zero folder (GOG or Steam), copies it into the game's own folder there and installs the
+  renderer into that copy, so your install is only read. The settings are on the game's page,
+  saves are backed up, and Play starts the game. Behind it are two windowless modes of the Windows
+  launcher, `--prepare --game=<your folder> --out=<folder>` and `--play=<folder>`; on Linux
+  RecompLauncher runs them through Proton.
 - A 2-byte compatibility patch for `SlaveZero.exe`: its CPU-speed probe executes `cli`/`sti`, which
   faults on Windows NT and Wine. The launcher applies it and keeps `SlaveZero.exe.original`.
 
