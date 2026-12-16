@@ -1,0 +1,234 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Slave Zero Modern",
+  "repo": "miibrito92/slave-zero-modern",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Slave Zero folder (GOG or Steam version), the one with SlaveZero.exe",
+      "help": "It's copied into this game's folder and set up there; your own install isn't changed.",
+      "formats": [{ "type": "folder" }],
+      "check": { "file": "SlaveZero.exe" }
+    }
+  ],
+  "prepare": {
+    "program": ["SlaveZero-Launcher.exe"],
+    "args": ["--prepare", "--game={input:game}", "--out={data}/game"],
+    "label": "Copying the game and installing the modern renderer",
+    "done": ["{data}/game/szmodern-setup.txt"],
+    "keeps_copy": true
+  },
+  "start": {
+    "program": ["SlaveZero-Launcher.exe"],
+    "args": ["--play={data}/game"]
+  },
+  "saves": ["{data}/game/savegame", "{data}/game/szOptions.ini", "{data}/game/szModern.ini"],
+  "folders": {
+    "game": [{ "path": "{data}/game" }],
+    "logs": [{ "path": "{data}/game" }],
+    "screenshots": [{ "path": "{data}/game/screenshots" }]
+  },
+  "actions": [
+    { "id": "screenshots", "label": "Open Photo Mode Folder", "open": "screenshots" },
+    { "id": "game", "label": "Open Game Folder", "open": "game" }
+  ],
+  "exit_codes": {
+    "3": "The game's copy is missing. Press Set Up Again and pick your Slave Zero folder.",
+    "6": "The modern renderer couldn't be installed into the game's folder. Check that the drive isn't full or read-only.",
+    "7": "SlaveZero.exe couldn't be started. Its log is in the game's folder."
+  },
+  "looks": {
+    "allowed": false,
+    "reason": "Slave Zero Modern has its own screen filters (scanlines, CRT, VHS) and sharpening in its settings."
+  },
+  "system": {
+    "windows": { "version": "10", "graphics": { "d3d11": "11_0" } }
+  },
+  "config": [
+    { "id": "main", "format": "ini", "file": [{ "path": "{data}/game/szModern.ini" }] }
+  ],
+  "settings": [
+    {
+      "id": "windowed", "label": "Display Mode", "group": "Display",
+      "choices": [
+        { "label": "Borderless Fullscreen", "set": { "Display/Windowed": "0" } },
+        { "label": "Window", "set": { "Display/Windowed": "1" } }
+      ],
+      "defaults": { "Display/Windowed": "0" }
+    },
+    {
+      "id": "widescreen", "label": "Aspect Ratio", "group": "Display",
+      "help": "Widescreen shows more to the sides; 4:3 is the original picture with bars.",
+      "choices": [
+        { "label": "Widescreen", "set": { "Display/Widescreen": "1" } },
+        { "label": "Original 4:3", "set": { "Display/Widescreen": "0" } }
+      ],
+      "defaults": { "Display/Widescreen": "1" }
+    },
+    {
+      "id": "fov", "label": "Field of View", "group": "Display",
+      "help": "Vertical, during play. Menus always use the original.",
+      "choices": [
+        { "label": "Original (74°)", "set": { "Display/FOV": "0" } },
+        { "label": "80°", "set": { "Display/FOV": "80" } },
+        { "label": "90°", "set": { "Display/FOV": "90" } },
+        { "label": "100°", "set": { "Display/FOV": "100" } }
+      ],
+      "defaults": { "Display/FOV": "0" }
+    },
+    {
+      "id": "hud", "label": "HUD Position", "group": "Display",
+      "choices": [
+        { "label": "4:3 Area", "set": { "Display/HudAtEdges": "0" } },
+        { "label": "Screen Edges", "set": { "Display/HudAtEdges": "1" } }
+      ],
+      "defaults": { "Display/HudAtEdges": "0" },
+      "when": { "Display/Widescreen": "1" }
+    },
+    {
+      "id": "menus", "label": "Menus and Intro", "group": "Display",
+      "choices": [
+        { "label": "4:3", "set": { "Display/MenusIn4x3": "1" } },
+        { "label": "Stretched", "set": { "Display/MenusIn4x3": "0" } }
+      ],
+      "defaults": { "Display/MenusIn4x3": "1" },
+      "when": { "Display/Widescreen": "1" }
+    },
+    {
+      "id": "vsync", "label": "V-Sync", "group": "Display",
+      "choices": [
+        { "label": "On", "set": { "Display/VSync": "1" } },
+        { "label": "Off", "set": { "Display/VSync": "0" } }
+      ],
+      "defaults": { "Display/VSync": "1" }
+    },
+    {
+      "id": "framelimit", "label": "Frame Limit", "group": "Display",
+      "help": "Try 60 if anything in the game feels too fast.",
+      "choices": [
+        { "label": "Off", "set": { "Display/FrameLimit": "0" } },
+        { "label": "60", "set": { "Display/FrameLimit": "60" } },
+        { "label": "120", "set": { "Display/FrameLimit": "120" } },
+        { "label": "144", "set": { "Display/FrameLimit": "144" } }
+      ],
+      "defaults": { "Display/FrameLimit": "0" }
+    },
+    {
+      "id": "msaa", "label": "Anti-Aliasing", "group": "Graphics",
+      "choices": [
+        { "label": "Off", "set": { "Quality/MSAA": "1" } },
+        { "label": "2x MSAA", "set": { "Quality/MSAA": "2" } },
+        { "label": "4x MSAA", "set": { "Quality/MSAA": "4" } },
+        { "label": "8x MSAA", "set": { "Quality/MSAA": "8" } }
+      ],
+      "defaults": { "Quality/MSAA": "4" }
+    },
+    {
+      "id": "renderscale", "label": "Render Scale", "group": "Graphics",
+      "help": "Draws the 3D scene larger and scales it down: sharper, and slower.",
+      "choices": [
+        { "label": "1x", "set": { "Quality/RenderScale": "1.0" } },
+        { "label": "1.5x", "set": { "Quality/RenderScale": "1.5" } },
+        { "label": "2x", "set": { "Quality/RenderScale": "2.0" } }
+      ],
+      "defaults": { "Quality/RenderScale": "1.0" }
+    },
+    {
+      "id": "texturepack", "label": "HD Textures", "group": "Graphics",
+      "help": "Uses the upscaled texture pack when the game has one. The Slave Zero Launcher builds it from your copy.",
+      "choices": [
+        { "label": "On", "set": { "Quality/TexturePack": "1" } },
+        { "label": "Off", "set": { "Quality/TexturePack": "0" } }
+      ],
+      "defaults": { "Quality/TexturePack": "1" }
+    },
+    {
+      "id": "normalmaps", "label": "Surface Detail Lighting", "group": "Graphics",
+      "help": "Per-pixel lighting for textures that have normal maps in the HD pack.",
+      "choices": [
+        { "label": "On", "set": { "Quality/NormalMaps": "1" } },
+        { "label": "Off", "set": { "Quality/NormalMaps": "0" } }
+      ],
+      "defaults": { "Quality/NormalMaps": "1" }
+    },
+    {
+      "id": "aniso", "label": "Texture Filtering", "group": "Graphics", "advanced": true,
+      "choices": [
+        { "label": "Off", "set": { "Quality/Anisotropy": "1" } },
+        { "label": "4x Anisotropic", "set": { "Quality/Anisotropy": "4" } },
+        { "label": "8x Anisotropic", "set": { "Quality/Anisotropy": "8" } },
+        { "label": "16x Anisotropic", "set": { "Quality/Anisotropy": "16" } }
+      ],
+      "defaults": { "Quality/Anisotropy": "16" }
+    },
+    {
+      "id": "lightmaps", "label": "Lightmap Brightness", "group": "Graphics", "advanced": true,
+      "help": "Direct3D matches the original Direct3D renderer; Glide matches dual-TMU 3dfx cards.",
+      "choices": [
+        { "label": "Direct3D", "set": { "Quality/LightmapScale": "2.0" } },
+        { "label": "Glide", "set": { "Quality/LightmapScale": "1.0" } }
+      ],
+      "defaults": { "Quality/LightmapScale": "2.0" }
+    },
+    {
+      "id": "sharpen", "label": "Sharpening", "group": "Screen",
+      "slider": { "key": "Post/Sharpen", "min": 0, "max": 1, "step": 0.05, "format": "%.2f" },
+      "defaults": { "Post/Sharpen": "0.3" }
+    },
+    {
+      "id": "filter", "label": "Screen Filter", "group": "Screen",
+      "help": "F9 cycles through them in the game.",
+      "choices": [
+        { "label": "Off", "set": { "Post/Filter": "0" } },
+        { "label": "Scanlines", "set": { "Post/Filter": "1" } },
+        { "label": "CRT", "set": { "Post/Filter": "2" } },
+        { "label": "Curved CRT", "set": { "Post/Filter": "3" } },
+        { "label": "Retro Pixels", "set": { "Post/Filter": "4" } },
+        { "label": "VHS", "set": { "Post/Filter": "5" } }
+      ],
+      "defaults": { "Post/Filter": "0" }
+    },
+    {
+      "id": "filterstrength", "label": "Filter Strength", "group": "Screen",
+      "slider": { "key": "Post/FilterStrength", "min": 0, "max": 1, "step": 0.05, "format": "%.2f" },
+      "defaults": { "Post/FilterStrength": "0.7" }
+    },
+    {
+      "id": "pad", "label": "Controller", "group": "Controller",
+      "help": "Xbox-style controllers, and any controller through Steam Input or Proton.",
+      "choices": [
+        { "label": "On", "set": { "Gamepad/Enabled": "1" } },
+        { "label": "Off", "set": { "Gamepad/Enabled": "0" } }
+      ],
+      "defaults": { "Gamepad/Enabled": "1" }
+    },
+    {
+      "id": "lookspeed", "label": "Look Speed", "group": "Controller",
+      "help": "Degrees per second with the right stick all the way to the side.",
+      "slider": { "key": "Gamepad/LookSpeed", "min": 40, "max": 600, "step": 10, "format": "%.0f" },
+      "defaults": { "Gamepad/LookSpeed": "160" },
+      "when": { "Gamepad/Enabled": "1" }
+    },
+    {
+      "id": "inverty", "label": "Invert Look Up/Down", "group": "Controller",
+      "choices": [
+        { "label": "Off", "set": { "Gamepad/InvertY": "0" } },
+        { "label": "On", "set": { "Gamepad/InvertY": "1" } }
+      ],
+      "defaults": { "Gamepad/InvertY": "0" },
+      "when": { "Gamepad/Enabled": "1" }
+    },
+    {
+      "id": "aimassist", "label": "Aim Assist (Experimental)", "group": "Controller",
+      "help": "EXPERIMENTAL. Works while its button (LT by default) is held.",
+      "choices": [
+        { "label": "Off", "set": { "Gamepad/AimAssist": "0" } },
+        { "label": "Partial (Experimental)", "set": { "Gamepad/AimAssist": "1" } },
+        { "label": "Lock-On (Experimental)", "set": { "Gamepad/AimAssist": "2" } }
+      ],
+      "defaults": { "Gamepad/AimAssist": "1" },
+      "when": { "Gamepad/Enabled": "1" }
+    }
+  ]
+}
