@@ -32,6 +32,20 @@ common_src=("$here/src/app.cpp" "$here/src/ui_style.cpp" "$here/src/packbuilder.
             "$imgui/imgui_draw.cpp" "$imgui/imgui_tables.cpp" "$imgui/imgui_widgets.cpp")
 inc=(-I"$here/src" -I"$gen" -I"$imgui" -I"$imgui/backends" -I"$here/third_party/miniz" -I"$here/third_party/stb")
 
+if [ "$what" = all ] || [ "$what" = windows ]; then
+  tc="$(ls -d "$HOME"/.local/opt/sz-tools/llvm-mingw-* | head -1)"
+  mkdir -p "$out/windows"
+  printf 'APPICON ICON "%s"\n1 24 "%s"\n' "$gen/icon.ico" "$here/src/launcher.manifest" > "$gen/launcher.rc"
+  "$tc/bin/x86_64-w64-mingw32-clang" -O2 -c "$here/third_party/miniz/miniz.c" -o "$out/windows/miniz.o"
+  "$tc/bin/x86_64-w64-mingw32-windres" "$gen/launcher.rc" -O coff -o "$out/windows/launcher.res"
+  "$tc/bin/x86_64-w64-mingw32-clang++" -O2 -std=c++17 -municode -mwindows -static \
+    -Wall -Wno-unused-parameter "${inc[@]}" \
+    "${common_src[@]}" "$here/src/platform_win.cpp" "$here/src/main_win32.cpp" "$here/src/recomp.cpp" \
+    "$imgui/backends/imgui_impl_win32.cpp" "$imgui/backends/imgui_impl_dx11.cpp" "$out/windows/launcher.res" "$out/windows/miniz.o" \
+    -o "$out/SlaveZero-Launcher.exe" -ld3d11 -ldxgi -ld3dcompiler -ldwmapi -lole32 -lshell32 -luuid -lurlmon
+  echo "built $out/SlaveZero-Launcher.exe"
+fi
+
 if [ "$what" = all ] || [ "$what" = linux ]; then
   mkdir -p "$out/linux"
   gcc -O2 -c "$here/third_party/miniz/miniz.c" -o "$out/linux/miniz.o"
@@ -48,6 +62,10 @@ if [ "$what" = all ] || [ "$what" = linux ]; then
   cp "$out/linux/slavezero-launcher" "$appdir/usr/bin/"
   cp -L "$(pkg-config --variable=libdir sdl3)/libSDL3.so.0" "$appdir/usr/lib/"
   cp "$gen/icon-256.png" "$appdir/slavezero-launcher.png"
+  # RecompLauncher installs this AppImage on Linux and runs the Windows launcher in it through Proton
+  # (recomplauncher.json: --prepare / --play), so both go at the AppDir root.
+  [ -f "$out/SlaveZero-Launcher.exe" ] || { echo "build the Windows launcher first: ./build.sh windows"; exit 1; }
+  cp "$out/SlaveZero-Launcher.exe" "$root/recomplauncher.json" "$appdir/"
   cat > "$appdir/slavezero-launcher.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
@@ -67,18 +85,4 @@ EOF
   ARCH=x86_64 "$HOME/.local/opt/sz-tools/appimagetool" --no-appstream "$appdir" "$out/SlaveZero-Launcher-x86_64.AppImage" \
     > "$out/linux/appimagetool.log" 2>&1 || { cat "$out/linux/appimagetool.log"; exit 1; }
   echo "built $out/SlaveZero-Launcher-x86_64.AppImage"
-fi
-
-if [ "$what" = all ] || [ "$what" = windows ]; then
-  tc="$(ls -d "$HOME"/.local/opt/sz-tools/llvm-mingw-* | head -1)"
-  mkdir -p "$out/windows"
-  printf 'APPICON ICON "%s"\n1 24 "%s"\n' "$gen/icon.ico" "$here/src/launcher.manifest" > "$gen/launcher.rc"
-  "$tc/bin/x86_64-w64-mingw32-clang" -O2 -c "$here/third_party/miniz/miniz.c" -o "$out/windows/miniz.o"
-  "$tc/bin/x86_64-w64-mingw32-windres" "$gen/launcher.rc" -O coff -o "$out/windows/launcher.res"
-  "$tc/bin/x86_64-w64-mingw32-clang++" -O2 -std=c++17 -municode -mwindows -static \
-    -Wall -Wno-unused-parameter "${inc[@]}" \
-    "${common_src[@]}" "$here/src/platform_win.cpp" "$here/src/main_win32.cpp" "$here/src/recomp.cpp" \
-    "$imgui/backends/imgui_impl_win32.cpp" "$imgui/backends/imgui_impl_dx11.cpp" "$out/windows/launcher.res" "$out/windows/miniz.o" \
-    -o "$out/SlaveZero-Launcher.exe" -ld3d11 -ldxgi -ld3dcompiler -ldwmapi -lole32 -lshell32 -luuid -lurlmon
-  echo "built $out/SlaveZero-Launcher.exe"
 fi

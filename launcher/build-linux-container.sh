@@ -12,6 +12,7 @@ tool="$HOME/.local/opt/sz-tools/appimagetool"
 mkdir -p "$here/build/gen"
 [ -f "$here/build/gen/icon-256.png" ] || { echo "run ./build.sh linux once on the host to generate the icon"; exit 1; }
 
+"$here/build.sh" windows  # the AppImage carries the Windows launcher for RecompLauncher
 "$engine" build -t szlauncher-build "$here/docker"
 "$engine" run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e APPIMAGE_EXTRACT_AND_RUN=1 \
   -v "$root:/src" -v "$tool:/tmp/.local/opt/sz-tools/appimagetool:ro" -w /src/launcher \
