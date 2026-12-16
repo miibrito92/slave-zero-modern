@@ -77,7 +77,7 @@ if [ "$what" = all ] || [ "$what" = windows ]; then
   "$tc/bin/x86_64-w64-mingw32-windres" "$gen/launcher.rc" -O coff -o "$out/windows/launcher.res"
   "$tc/bin/x86_64-w64-mingw32-clang++" -O2 -std=c++17 -municode -mwindows -static \
     -Wall -Wno-unused-parameter "${inc[@]}" \
-    "${common_src[@]}" "$here/src/platform_win.cpp" "$here/src/main_win32.cpp" \
+    "${common_src[@]}" "$here/src/platform_win.cpp" "$here/src/main_win32.cpp" "$here/src/recomp.cpp" \
     "$imgui/backends/imgui_impl_win32.cpp" "$imgui/backends/imgui_impl_dx11.cpp" "$out/windows/launcher.res" "$out/windows/miniz.o" \
     -o "$out/SlaveZero-Launcher.exe" -ld3d11 -ldxgi -ld3dcompiler -ldwmapi -lole32 -lshell32 -luuid -lurlmon
   echo "built $out/SlaveZero-Launcher.exe"

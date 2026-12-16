@@ -48,6 +48,7 @@ ImFont* g_title = nullptr;
 Config g_start;             // settings at startup, to show which changes need a restart
 LARGE_INTEGER g_qpcFreq, g_initTime;
 bool g_viaLauncher = false;  // started by our launcher (it relaunches the game for us)
+bool g_viaRecompLauncher = false;  // started by RecompLauncher (RECOMPLAUNCHER=1)
 const char* g_help = nullptr;
 
 bool InputBlocked() { return g_open || g_releaseGuard || photo::Active(); }
@@ -1188,7 +1189,7 @@ void DrawPanel(int outW, int outH, float* gamma, bool inMenu) {
     }
     if (ImGui::Button("Restart game")) RestartGame();
     if (pending) ImGui::PopStyleColor(2);
-    if (g_viaLauncher) {
+    if (g_viaLauncher && !g_viaRecompLauncher) {  // RecompLauncher's own window is the launcher there
         ImGui::SameLine();
         if (ImGui::Button("Open launcher")) {
             TouchFlag("szmodern.launcher");
@@ -1229,6 +1230,7 @@ void Init(HWND hwnd, ID3D11Device* dev, ID3D11DeviceContext* ctx, int outH) {
     g_start = g_cfg;
     char env[8];
     g_viaLauncher = GetEnvironmentVariableA("SZM_LAUNCHER", env, sizeof env) > 0;
+    g_viaRecompLauncher = GetEnvironmentVariableA("RECOMPLAUNCHER", env, sizeof env) > 0;
     QueryPerformanceFrequency(&g_qpcFreq);
     QueryPerformanceCounter(&g_initTime);
     g_scale = std::min(std::max(outH / 1080.0f, 1.0f), 3.0f);

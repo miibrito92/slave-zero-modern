@@ -12,6 +12,7 @@
 
 #include "imgui.h"
 #include "ini.h"
+#include "setup.h"
 #include "payload.h"  // generated: kSzModernDll / kSzModernDllSize
 
 namespace {
@@ -192,7 +193,7 @@ static std::string GameWinPath(const fs::path& p, const fs::path& prefix) {
 // install script stores them as DOS short paths on a drive letter that only existed while the
 // script ran (e.g. S:\STEA~P3I\common\...), so under Proton the game cannot find its data.
 // Point every one that has a file in this install at that file.
-static void FixDataPaths(Ini& o, const fs::path& gameDir, const fs::path& prefix) {
+void FixDataPaths(Ini& o, const fs::path& gameDir, const fs::path& prefix) {
     static const char* zips[][2] = {{"Gallery Zip Name", "Gallery.zip"}, {"Texture Zip Name", "textures.zip"},
                                     {"Audio Zip Name", "audio.zip"},     {"Music Zip Name", "music.zip"},
                                     {"Ambient Zip Name", "ambient.zip"}, {"Dat Zip Name", "dat.zip"}};
@@ -304,18 +305,32 @@ void App::RefreshStatus() {
     }
 }
 
-bool App::Install(std::string& msg) {
-    if (!gameValid_) { msg = "Choose the Slave Zero folder first."; return false; }
+std::string RendererBuildId() {
+    uint32_t h = 2166136261u;  // FNV-1a
+    for (size_t i = 0; i < kSzModernDllSize; ++i) h = (h ^ kSzModernDll[i]) * 16777619u;
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "szmodern %zu %08x", (size_t)kSzModernDllSize, h);
+    return buf;
+}
+
+bool RendererCurrent(const fs::path& dir) {
+    auto dll = ReadFile(dir / kDll);
+    Ini hw;
+    return dll.size() == kSzModernDllSize && std::memcmp(dll.data(), kSzModernDll, dll.size()) == 0 &&
+           hw.Load(dir / "szHardware.ini") && hw.Get("Display 0", "Renderer Name") == kDll;
+}
+
+bool InstallRenderer(const fs::path& dir, std::string& msg) {
     std::error_code ec;
 
     // renderer DLL
-    if (!WriteFile(gameDir_ / kDll, kSzModernDll, kSzModernDllSize)) {
+    if (!WriteFile(dir / kDll, kSzModernDll, kSzModernDllSize)) {
         msg = "Could not write szmodern.dll (is the game running?)";
         return false;
     }
     // display modes: Modern first, Glide kept as the classic option
     Ini hw;
-    hw.SetPath(gameDir_ / "szHardware.ini");
+    hw.SetPath(dir / "szHardware.ini");
     hw.SetCrlf(true);
     hw.SetInt("Main", "Num Display Modes", 2);
     const char* names[2][3] = {{kDll, "Slave Zero Modern Renderer", "Modern"},
@@ -333,22 +348,28 @@ bool App::Install(std::string& msg) {
     if (!hw.Save()) { msg = "Could not write szHardware.ini"; return false; }
 
     // executable compatibility fix
-    auto exe = ReadFile(gameDir_ / kExe);
+    auto exe = ReadFile(dir / kExe);
     if (exe.size() != kExeSize) {
         msg = "SlaveZero.exe is not the GOG / Steam version this launcher knows; left untouched.";
     } else {
         bool needs = false;
         for (auto& p : kExePatch) needs |= exe[p.off] == p.orig;
         if (needs) {
-            if (!fs::exists(gameDir_ / kExeBackup)) fs::copy_file(gameDir_ / kExe, gameDir_ / kExeBackup, ec);
+            if (!fs::exists(dir / kExeBackup)) fs::copy_file(dir / kExe, dir / kExeBackup, ec);
             for (auto& p : kExePatch)
                 if (exe[p.off] == p.orig) exe[p.off] = 0x90;
-            if (!WriteFile(gameDir_ / kExe, exe.data(), exe.size())) {
+            if (!WriteFile(dir / kExe, exe.data(), exe.size())) {
                 msg = "Could not patch SlaveZero.exe";
                 return false;
             }
         }
     }
+    return true;
+}
+
+bool App::Install(std::string& msg) {
+    if (!gameValid_) { msg = "Choose the Slave Zero folder first."; return false; }
+    if (!InstallRenderer(gameDir_, msg)) return false;
     SaveSettings();
     RefreshStatus();
     if (msg.empty()) msg = "Modern renderer installed.";
